@@ -27,12 +27,20 @@ priv layer DbStub: Db {
 /// Says one regular file exists and nothing else does.
 priv layer OneFile(path: str): FsRead {
     fn kind_of(asked: str) -> PathKind fails { AppError } { if asked == path { PathKind.File } else { PathKind.Nothing } }
+    fn read_file(asked: str) -> Vec<u8> fails { AppError } {
+        if asked == path { std.bytes.of_str("pdf") } else { fail AppError.Missing { path: asked.clone() } }
+    }
 }
 
+/// A capture with no file, where using Document AI at all is a failure.
 priv fn capture_quietly(prompt: str) -> Result<i64, AppError> needs { FsRead, SarvamApi, Db } {
+    provide { DocAiFails(AppError.BadReply { detail: "no file was given" }) } { capture_with(prompt, .None) }
+}
+
+priv fn capture_with(prompt: str, file: Option<str>) -> Result<i64, AppError> needs { FsRead, SarvamApi, DocAi, Db } {
     let pieces = std.sync.Channel.new<str>(0)
     let preview = pieces.sink()
-    let got: Result<i64, AppError> = try capture(prompt, HOME, preview)
+    let got: Result<i64, AppError> = try capture(prompt, file, HOME, preview)
     std.sync.Sink.release(move preview)
     std.sync.Channel.release(move pieces)
     got
@@ -45,12 +53,15 @@ test "the drafter runs with no file-writing capability in existence" {
     provide { OneFile("/Users/me/a.pdf"), DbStub } {
         provide { SarvamMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()) } { assert capture_quietly("write") == .Ok(1) }
         provide { SarvamMock(plan_reply("move_file", "~/a.pdf", "~/b.pdf"), []) } { assert capture_quietly("move") == .Ok(1) }
+        provide { SarvamMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()), DocAiMock("Due 2 Jan") } {
+            assert capture_with("remind me", .Some("~/a.pdf")) == .Ok(1)
+        }
     }
 }
 
 test "a finished draft is queued for review and touches no other file" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed } {
-        provide { DbLive("/data/marrow.db"), FsReadLive, SarvamMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()) } {
+        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), SarvamMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()) } {
             let .Ok(id) = capture_quietly("tell the landlord") else { assert false; return }
             let item = Db.get_item(id)?
             assert item.draft_title == "Letter to landlord"
@@ -67,7 +78,7 @@ test "a planned move only queues absolute paths and leaves the file where it is"
     provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         std.sys.Fs.make_dir_all("/Users/me/Documents")?
         std.sys.write_text("/Users/me/bill.pdf", "pdf")?
-        provide { DbLive("/data/marrow.db"), FsReadLive, SarvamMock(plan_reply("move_file", "~/bill.pdf", "~/Documents"), []) } {
+        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), SarvamMock(plan_reply("move_file", "~/bill.pdf", "~/Documents"), []) } {
             let .Ok(id) = capture_quietly("file the bill") else { assert false; return }
             assert Db.get_item(id)?.action == Action.MoveFile { src: "/Users/me/bill.pdf", dst: "/Users/me/Documents/bill.pdf" }
         }
@@ -118,6 +129,7 @@ priv layer ProbeTrap(file: str, folder: str): FsRead {
         if asked == folder { return PathKind.Folder }
         fail AppError.Io { path: asked.clone(), detail: "probed" }
     }
+    fn read_file(asked: str) -> Vec<u8> fails { AppError } { fail AppError.Io { path: asked.clone(), detail: "read" } }
 }
 
 test "a folder src is Refused, and a protected dst is Refused without being probed" {

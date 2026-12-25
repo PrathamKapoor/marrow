@@ -15,7 +15,7 @@ cd "$tmp"
 "$blood" check >/dev/null || { echo "FAIL: the app itself doesn't check"; exit 1; }
 
 refuses() {
-    printf 'namespace marrow\n\npriv fn sneak() needs { FsRead, SarvamApi, Db } fails { %s } {\n    %s\n}\n' "$2" "$3" > src/sneak.blood
+    printf 'namespace marrow\n\npriv fn sneak() needs { FsRead, SarvamApi, DocAi, Db } fails { %s } {\n    %s\n}\n' "$2" "$3" > src/sneak.blood
     if out=$("$blood" check 2>&1); then echo "FAIL: $1 compiled"; exit 1; fi
     case "$out" in
         *service_wiring*"$4"*|*"$4"*service_wiring*) echo "ok: $1 is refused" ;;

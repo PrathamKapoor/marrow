@@ -15,14 +15,23 @@ pub fn main() -> u8 {
         let data_dir = std.sys.Env.var("MARROW_HOME") ?? std.path.join(home, "Library/Application Support/Marrow")
         provide { DbLive(std.path.join(data_dir, "marrow.db")) } {
             match command {
-                .Capture { prompt } => {
+                .Capture { prompt, file } => {
                     let key = std.sys.Env.var("SARVAM_API_KEY") ?? ""
                     if key.is_empty() {
                         std.sys.Stdio.eprintln("SARVAM_API_KEY is not set")
                         return 2
                     }
+                    let document: Option<str> = .None
+                    if file is .Some(given) {
+                        document = .Some(from_working_dir(given) catch {
+                            e => {
+                                std.sys.Stdio.eprintln("marrow: ${std.text.show(e)}")
+                                return 1
+                            }
+                        })
+                    }
                     provide { http.ClientFetch(http.ClientFetchConfig.default()) } {
-                        provide { SarvamLive(key), FsReadLive } { run_capture(prompt, home) }
+                        provide { SarvamLive(key), DocAiLive(key), FsReadLive(home) } { run_capture(prompt, document, home) }
                     }
                 }
                 .List => run_list()

@@ -1,0 +1,11 @@
+/// Offline `DocAi` providers for tests of what sits above the client.
+namespace marrow
+
+/// Reads every document as `text`.
+pub layer DocAiMock(text: str): DocAi {
+    fn read_document(_data: [u8]) -> str fails { AppError } { text.clone() }
+}
+
+pub layer DocAiFails(why: AppError): DocAi {
+    fn read_document(_data: [u8]) -> str fails { AppError } { fail why.clone() }
+}

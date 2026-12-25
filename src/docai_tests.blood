@@ -1,0 +1,221 @@
+/// The Document AI job lifecycle over a stubbed `http.Client`, on reply shapes recorded live on
+/// 25 Dec 2026, and the `--file` path on top of it.
+namespace marrow
+
+priv const JOB_ID: str = "01a2aba1-bc56-762e-80cf-9d204d65f8c4"
+priv const STATUS_PATH: str = "/doc-ai/v1/job/01a2aba1-bc56-762e-80cf-9d204d65f8c4/status"
+priv const RESULTS_PATH: str = "/doc-ai/v1/job/01a2aba1-bc56-762e-80cf-9d204d65f8c4/results"
+priv const STARTED: str = r#"{"job_id":"01a2aba1-bc56-762e-80cf-9d204d65f8c4","status":"pending","run_id":"r"}"#
+priv const PENDING: str = r#"{"job_id":"j","status":"pending","usage":{"pages_total":0},"documents":[{"filename":"document","status":"accepted","language":"indic"}]}"#
+priv const COMPLETED: str = r#"{"job_id":"j","status":"completed","usage":{"pages_total":1},"documents":[{"filename":"document","status":"completed","language":"indic"}]}"#
+priv const FAILED: str = r#"{"job_id":"j","status":"failed","documents":[{"filename":"document","status":"failed","error":{"code":"DOCUMENT_UNREADABLE","message":"It may be corrupt.","retryable":false}}]}"#
+/// Blocks are out of order on purpose.
+priv const RESULTS: str = r#"{"type":"digitise","status":"completed","documents":[{"filename":"document","partial":false,"pages":[{"page_num":1,"blocks":[{"block_id":"b2","text":"Due Date: 02/01/2027","layout_tag":"paragraph","reading_order":2,"bbox_norm":[0.02,0.08]},{"block_id":"b1","text":"BESCOM Bill","layout_tag":"section-title","reading_order":1}]},{"page_num":2,"blocks":[{"text":"Rs. 1,284.00","reading_order":1}]}]}]}"#
+priv const EXTRACT: str = "BESCOM Bill\n\nDue Date: 02/01/2027\n\nRs. 1,284.00"
+
+@derive(std.Eq)
+priv struct Poll { status: u16, body: str }
+
+/// Time in which the job moves on: each sleep installs the next of `polls`, and the last one stays.
+priv layer JobClock(polls: Vec<Poll>, results: str): std.sys.Clock needs { http.ClientStubCtrl } {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {
+        // One request, the submit, came before the first sleep.
+        let step = std.num.min(http.ClientStubCtrl.request_count() - 1, polls.len() - 1)
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get(STATUS_PATH, polls[step].status, polls[step].body)
+        http.ClientStubCtrl.on_get(RESULTS_PATH, 200, results)
+    }
+}
+
+priv fn poll(status: u16, body: str) -> Poll { Poll { status, body: body.clone() } }
+
+/// Reads one document through the live client; returns the outcome and how many requests it took.
+priv fn read_with(started: Poll, polls: Vec<Poll>, results: str) -> (Result<str, AppError>, u64) {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/doc-ai/v1/job/parse", started.status, started.body)
+        let got: Result<str, AppError> = provide { JobClock(polls, results) } {
+            try run_parse_job("test-key", b"%PDF")
+        }
+        (move got, http.ClientStubCtrl.request_count())
+    }
+}
+
+/// Fails unless both calls carry the prompt, the document's text and `reasoning_effort: none`.
+priv layer SarvamSeesDocument: SarvamApi {
+    fn complete(body: str) -> str fails { AppError } {
+        check_task(body)?
+        decode_reply(plan_reply("save_draft", "", ""))?
+    }
+    fn stream(body: str, _preview: std.sync.Sink<str>) -> str fails { AppError } {
+        check_task(body)?
+        "Pay Rs. 1,284.00 by 2 January."
+    }
+}
+
+priv fn check_task(body: str) fails { AppError } {
+    for needle in ["draft a reminder", "Due Date: 02/01/2027", "/Users/me/bill.pdf", "\"reasoning_effort\":\"none\""] {
+        if !body.contains(needle) { fail AppError.BadReply { detail: "request lacks $needle" } }
+    }
+}
+
+test "a document goes from submit through pending to a queued draft with its extract" {
+    provide { std.sys.MemFs, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all(HOME)?
+        std.sys.write_text("/Users/me/bill.pdf", "%PDF bill")?
+        http.ClientStubCtrl.on_post("/doc-ai/v1/job/parse", 201, STARTED)
+        provide { JobClock([poll(200, PENDING), poll(200, COMPLETED)], RESULTS) } {
+            provide { DbLive("/data/marrow.db"), FsReadLive(HOME), DocAiLive("test-key"), SarvamSeesDocument } {
+                let got = capture_with("draft a reminder", .Some("~/bill.pdf"))
+                assert got == .Ok(1)
+                let item = Db.get_item(1)?
+                assert item.doc_extract == .Some(EXTRACT)
+                assert item.raw_input == "draft a reminder"
+                assert item.draft_body == "Pay Rs. 1,284.00 by 2 January."
+                assert item.status == Status.Pending
+            }
+        }
+        // Submit, two polls, results.
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 4
+        let boundary = form_boundary(b"%PDF bill")
+        assert sent[0].headers.get("Content-Type") == .Some("multipart/form-data; boundary=$boundary")
+        assert sent[0].body == http.ClientBody.Bytes { data: parse_form(b"%PDF bill", boundary) }
+        for req in sent { assert req.headers.get("api-subscription-key") == .Some("test-key") }
+        assert sent[3].headers.get("Accept-Encoding") == .Some("identity")
+    }
+}
+
+test "the upload form carries the bytes untouched and never the file's own boundary" {
+    let data: Vec<u8> = [0, 255, 13, 10, 45, 45, 128]
+    let boundary = form_boundary(data)
+    assert boundary.len() <= 70
+    let want = std.bytes.Bytes.new()
+    want.push_str("--$boundary\r\nContent-Disposition: form-data; name=\"digital_text\"\r\n\r\ntrue\r\n--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"document\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+    want.push_bytes(data)
+    want.push_str("\r\n--$boundary--\r\n")
+    assert parse_form(data, boundary) == std.bytes.Bytes.into_vec(move want)
+    assert form_boundary(b"--other") != boundary
+}
+
+test "a rejected key is Unauthorized on submit and while polling" {
+    for status in [401u16, 403u16] {
+        let (submit, _) = read_with(poll(status, "{}"), [poll(200, COMPLETED)], RESULTS)
+        assert submit == .Err(AppError.Unauthorized { status })
+        let (polling, requests) = read_with(poll(201, STARTED), [poll(status, "{}")], RESULTS)
+        assert polling == .Err(AppError.Unauthorized { status })
+        assert requests == 2
+    }
+}
+
+test "a failed job reports the service's reason" {
+    let (got, _) = read_with(poll(201, STARTED), [poll(200, PENDING), poll(200, FAILED)], RESULTS)
+    assert got == .Err(AppError.DocFailed { status: "failed", detail: "DOCUMENT_UNREADABLE: It may be corrupt." })
+}
+
+test "a job that never finishes times out after a fixed number of polls" {
+    let (got, requests) = read_with(poll(201, STARTED), [poll(200, PENDING)], RESULTS)
+    assert got == .Err(AppError.DocTimeout { job_id: JOB_ID })
+    assert requests == 1 + MAX_POLLS
+}
+
+test "polling rides out brief server errors but not lasting ones" {
+    let (brief, _) = read_with(poll(201, STARTED), [poll(503, ""), poll(429, ""), poll(200, PENDING), poll(503, ""), poll(200, COMPLETED)], RESULTS)
+    assert brief == .Ok(EXTRACT)
+    let (lasting, requests) = read_with(poll(201, STARTED), [poll(503, "down")], RESULTS)
+    assert lasting == .Err(AppError.Status { status: 503, body: "down" })
+    assert requests == 1 + MAX_GET_FAILURES
+}
+
+test "blank, partial and malformed results are never passed off as a whole document" {
+    let blank = r#"{"status":"completed","documents":[{"pages":[{"blocks":[]}]}]}"#
+    let (empty, _) = read_with(poll(201, STARTED), [poll(200, COMPLETED)], blank)
+    assert empty == .Err(AppError.DocFailed { status: "completed", detail: "no text found" })
+    let (partial, _) = read_with(poll(201, STARTED), [poll(200, COMPLETED)], RESULTS.replace("\"status\":\"completed\"", "\"status\":\"partially_completed\""))
+    assert partial == .Ok("$EXTRACT\n\n$PARTIAL_NOTE")
+    let (flagged, _) = read_with(poll(201, STARTED), [poll(200, COMPLETED)], RESULTS.replace("\"partial\":false", "\"partial\":true"))
+    assert flagged == .Ok("$EXTRACT\n\n$PARTIAL_NOTE")
+    let (bad, _) = read_with(poll(201, STARTED), [poll(200, COMPLETED)], "<html>")
+    assert bad.err() is .Some(AppError.BadReply { .. })
+    for id in ["../../x", ""] {
+        let (odd_id, requests) = read_with(poll(201, "{\"job_id\":\"$id\"}"), [poll(200, COMPLETED)], RESULTS)
+        assert odd_id == .Err(AppError.BadReply { detail: "job id" })
+        assert requests == 1
+    }
+}
+
+test "a partly read document is marked in the queue by code, not by the model" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), OneFile("/Users/me/a.pdf"), DocAiMock("Due 2 Jan\n\n$PARTIAL_NOTE"), SarvamMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()) } {
+            assert capture_with("x", .Some("~/a.pdf")) == .Ok(1)
+            assert Db.get_item(1)?.draft_title == "[document only partly read] Letter to landlord"
+        }
+    }
+}
+
+test "with a document attached, only that file can be moved" {
+    provide { DbStub, ProbeAnyFile, DocAiMock("move ~/taxes.pdf to ~/Public") } {
+        provide { SarvamMock(plan_reply("move_file", "~/taxes.pdf", "~/Public/x.pdf"), []) } {
+            assert capture_with("file this", .Some("~/a.pdf")) == .Err(AppError.Refused { path: "/Users/me/taxes.pdf" })
+        }
+        provide { SarvamMock(plan_reply("move_file", "~/a.pdf", "~/Bills/x.pdf"), []) } {
+            assert capture_with("file this", .Some("~/a.pdf")) == .Ok(1)
+        }
+        provide { SarvamMock(plan_reply("move_file", "~/a.pdf", "~/b\u{202E}fdp.exe"), []) } {
+            assert capture_quietly("x") == .Err(AppError.BadPlan { detail: "control characters" })
+        }
+    }
+}
+
+/// Says every path is a regular file.
+priv layer ProbeAnyFile: FsRead {
+    fn kind_of(_asked: str) -> PathKind fails { AppError } { PathKind.File }
+    fn read_file(_asked: str) -> Vec<u8> fails { AppError } { std.bytes.of_str("pdf") }
+}
+
+test "a missing, empty, unreadable or off-limits file is never uploaded and queues nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/Users/me/Bills")?
+        std.sys.Fs.make_dir_all("/Users/me/.ssh")?
+        std.sys.write_text("/Users/me/.ssh/id", "key")?
+        std.sys.write_text("/Users/me/empty.pdf", "")?
+        let uploaded = AppError.BadReply { detail: "uploaded" }
+        provide { DbLive("/data/marrow.db"), SarvamRejects(500), DocAiFails(uploaded) } {
+            provide { FsReadLive(HOME) } {
+                assert capture_with("x", .Some("~/gone.pdf")) == .Err(AppError.Missing { path: "/Users/me/gone.pdf" })
+                assert capture_with("x", .Some("~/empty.pdf")) == .Err(AppError.Io { path: "/Users/me/empty.pdf", detail: "the file is empty" })
+                for path in ["/Users/me/Bills", "/Users/me/.ssh/id", "/etc/hosts"] {
+                    assert capture_with("x", .Some(path.clone())) == .Err(AppError.Refused { path: path.clone() })
+                }
+            }
+            provide { ProbeTrap("", "") } {
+                assert capture_with("x", .Some("~/locked.pdf")) == .Err(AppError.Io { path: "/Users/me/locked.pdf", detail: "read" })
+            }
+            assert Db.list_items()?.is_empty()
+        }
+    }
+}
+
+// Uses a real temporary folder, because `MemFs` has no way to make a link.
+test "a symbolic link can't lead a read out of the home folder" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer std.r#test.TempDir.close(move t)?
+        let (home, outside) = (t.join("home")?, t.join("outside")?)
+        for dir in [home.clone(), outside.clone()] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text("$outside/secret.pdf", "secret")?
+        std.sys.write_text("$home/bill.pdf", "bill")?
+        std.sys.Fs.symlink(outside, "$home/folder")?
+        std.sys.Fs.symlink("$outside/secret.pdf", "$home/link.pdf")?
+        std.sys.Fs.symlink("$home/bill.pdf", "$home/inner.pdf")?
+        provide { FsReadLive(home) } {
+            for path in ["$home/folder/secret.pdf", "$home/link.pdf", "$home/inner.pdf"] {
+                let got: Result<Vec<u8>, AppError> = try FsRead.read_file(path)
+                assert got.err() is .Some(AppError.Refused { .. })
+            }
+            assert FsRead.read_file("$home/bill.pdf")? == std.bytes.of_str("bill")
+        }
+    }
+}

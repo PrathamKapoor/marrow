@@ -1,0 +1,168 @@
+/// Sarvam Document AI client: turns a PDF or image into text through an asynchronous Parse job.
+namespace marrow
+
+priv const JOBS_URL: str = "https://api.sarvam.ai/doc-ai/v1/job"
+/// The API takes 100 MiB for the whole request, which leaves room for the form around the file.
+pub const MAX_DOCUMENT_BYTES: u64 = 100_000_000
+/// `pkg/http` counts sending the body as part of waiting for the reply's head, so both need room.
+priv const UPLOAD_TIMEOUT_MS: u64 = 300_000
+priv const POLL_SECONDS: i64 = 2
+/// About three minutes of waiting.
+priv const MAX_POLLS: u64 = 90
+/// How many times in a row one read of a job may fail before it is given up.
+priv const MAX_GET_FAILURES: u64 = 3
+/// Results carry a box for every block, so they outgrow the 8 MiB default.
+priv const MAX_RESULT_BYTES: u64 = 67_108_864
+/// Ends the text of a document that was only partly read.
+priv const PARTIAL_NOTE: str = "[Some pages of this document could not be read.]"
+
+/// The app's whole reach into Document AI: a file's bytes in, its text out.
+pub shareable service DocAi {
+    fn read_document(data: [u8]) -> str fails { AppError };
+}
+
+pub layer DocAiLive(key: str): DocAi needs { http.Client, std.sys.Clock } {
+    fn read_document(data: [u8]) -> str fails { AppError } { run_parse_job(key, data)? }
+}
+
+@derive(std.Json)
+priv struct StartedJob { job_id: str }
+
+@derive(std.Json)
+priv struct DocError { code: str, message: str }
+
+@derive(std.Json)
+priv struct JobDocument { error: Option<DocError> }
+
+@derive(std.Json)
+priv struct JobState { status: str, documents: Option<Vec<JobDocument>> }
+
+@derive(std.Json)
+priv struct Block { text: str, reading_order: i64 }
+
+@derive(std.Json)
+priv struct Page { blocks: Vec<Block> }
+
+@derive(std.Json)
+priv struct ParsedDocument { partial: Option<bool>, pages: Vec<Page> }
+
+@derive(std.Json)
+priv struct JobResults { status: str, documents: Vec<ParsedDocument> }
+
+priv fn run_parse_job(key: str, data: [u8]) -> str needs { http.Client, std.sys.Clock } fails { AppError } {
+    let job_id = submit_job(key, data)?
+    wait_for_job(key, job_id)?
+    decode_results(get_job_patiently(key, job_id, "results")?)?
+}
+
+/// The form for one Parse job. `boundary` must not occur in `data`.
+priv fn parse_form(data: [u8], boundary: str) -> Vec<u8> {
+    let form = std.bytes.Bytes.with_capacity(data.len() + 512)
+    // Reads a PDF's own text where it has any: OCR alone miscounted repeated digits.
+    form.push_str("--$boundary\r\nContent-Disposition: form-data; name=\"digital_text\"\r\n\r\ntrue\r\n")
+    // The service looks at the content, not the name, so the real file name stays private.
+    form.push_str("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"document\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+    form.push_bytes(data)
+    form.push_str("\r\n--$boundary--\r\n")
+    std.bytes.Bytes.into_vec(move form)
+}
+
+/// A boundary made from the hash of `data`, so no file can contain its own.
+priv fn form_boundary(data: [u8]) -> str { std.enc.hex_32(std.hash.blake3(data)) }
+
+/// Starts a job and returns its id. Never retried: a second request would be a second paid job.
+priv fn submit_job(key: str, data: [u8]) -> str needs { http.Client } fails { AppError } {
+    let boundary = form_boundary(data)
+    let req = http.ClientRequest.post("$JOBS_URL/parse")
+        .with_bytes_body(parse_form(data, boundary))
+        .with_timeout(http.ClientTimeout { headers_ms: UPLOAD_TIMEOUT_MS, total_ms: UPLOAD_TIMEOUT_MS })
+        .with_header("Content-Type", "multipart/form-data; boundary=$boundary") catch {
+        _ => fail AppError.Transport { detail: "invalid form boundary" }
+    }
+    let reply = send_for_text(with_key(move req, key)?)?
+    let started = std.json.decode<StartedJob>(reply) catch { e => fail bad_reply(e) }
+    // It becomes part of a URL.
+    if started.job_id.is_empty() { fail AppError.BadReply { detail: "job id" } }
+    for i in 0..started.job_id.len() {
+        let b = started.job_id.byte(i)
+        if !(b == '-' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z')) { fail AppError.BadReply { detail: "job id" } }
+    }
+    started.job_id.clone()
+}
+
+priv fn get_job(key: str, job_id: str, part: str) -> str needs { http.Client } fails { AppError } {
+    // Without this header `/results` comes gzipped, which `pkg/http` doesn't undo.
+    let req = http.ClientRequest.get("$JOBS_URL/$job_id/$part").with_max_response_bytes(MAX_RESULT_BYTES).with_header("Accept-Encoding", "identity") catch {
+        _ => fail AppError.Transport { detail: "invalid header" }
+    }
+    send_for_text(with_key(move req, key)?)?
+}
+
+/// `get_job` that rides out dropped connections, 429 and 5xx, unless they keep coming.
+priv fn get_job_patiently(key: str, job_id: str, part: str) -> str needs { http.Client, std.sys.Clock } fails { AppError } {
+    let failures: u64 = 0
+    loop {
+        let got: Result<str, AppError> = try get_job(key, job_id, part)
+        match move got {
+            .Ok(text) => return text
+            .Err(e) => {
+                failures += 1
+                if failures >= MAX_GET_FAILURES || !is_transient(e) { fail e }
+            }
+        }
+        std.time.sleep(std.time.seconds(POLL_SECONDS))
+    }
+}
+
+/// Returns once the job has results.
+priv fn wait_for_job(key: str, job_id: str) needs { http.Client, std.sys.Clock } fails { AppError } {
+    for _ in 0..MAX_POLLS {
+        std.time.sleep(std.time.seconds(POLL_SECONDS))
+        if is_finished(get_job_patiently(key, job_id, "status")?)? { return }
+    }
+    fail AppError.DocTimeout { job_id: job_id.clone() }
+}
+
+priv fn is_transient(e: AppError) -> bool {
+    match e {
+        .Transport { .. } => true
+        .Status { status, .. } => status == 429 || status >= 500
+        _ => false
+    }
+}
+
+/// Whether a status reply says the results are ready. A failed or rejected job is an error.
+priv fn is_finished(reply: str) -> bool fails { AppError } {
+    let job = std.json.decode<JobState>(reply) catch { e => fail bad_reply(e) }
+    match job.status {
+        "completed" | "partially_completed" => true
+        "failed" | "rejected" => {
+            let detail = "no reason given"
+            for doc in job.documents ?? [] {
+                if doc.error is .Some(e) { detail = "${e.code}: ${e.message}" }
+            }
+            fail AppError.DocFailed { status: job.status.clone(), detail }
+        }
+        _ => false
+    }
+}
+
+/// The document's text in reading order, with a blank line between blocks. Tables stay as HTML.
+priv fn decode_results(reply: str) -> str fails { AppError } {
+    let results = std.json.decode<JobResults>(reply) catch { e => fail bad_reply(e) }
+    let partial = results.status == "partially_completed"
+    let parts: Vec<str> = []
+    for doc in results.documents {
+        if doc.partial ?? false { partial = true }
+        for page in doc.pages {
+            let blocks = page.blocks.clone()
+            blocks.sort_by { a, b => a.reading_order.cmp(b.reading_order) }
+            for block in blocks { if !block.text.trim().is_empty() { parts.push(block.text.trim()) } }
+        }
+    }
+    if parts.is_empty() { fail AppError.DocFailed { status: results.status.clone(), detail: "no text found" } }
+    if partial { parts.push(PARTIAL_NOTE.clone()) }
+    std.text.join(parts, "\n\n")
+}
+
+priv fn bad_reply(e: std.json.Bad) -> AppError { AppError.BadReply { detail: std.text.show(e) } }

@@ -7,6 +7,9 @@ pub enum PathKind { File, Folder, Nothing, Other }
 pub shareable service FsRead {
     /// What stands at `path`. A symbolic link is `Other`.
     fn kind_of(path: str) -> PathKind fails { AppError };
+    /// The bytes of the regular file at `path`. Links, hidden files, `Library` and anything outside
+    /// `home` are refused, so a document can only come from where the app may also move files.
+    fn read_file(path: str) -> Vec<u8> fails { AppError };
 }
 
 /// Every file change the app can make. Neither operation overwrites anything.
@@ -15,8 +18,9 @@ pub shareable service FsWrite {
     fn move_new(src: str, dst: str) fails { AppError };
 }
 
-pub layer FsReadLive: FsRead needs { std.sys.Fs } {
+pub layer FsReadLive(home: str): FsRead needs { std.sys.Fs } {
     fn kind_of(path: str) -> PathKind fails { AppError } { path_kind(path)? }
+    fn read_file(path: str) -> Vec<u8> fails { AppError } { read_file_in(home, path)? }
 }
 
 /// Creates files only under `data_dir`, and moves files only between visible folders in `home`.
@@ -67,6 +71,31 @@ priv fn path_kind(path: str) -> PathKind needs { std.sys.Fs } fails { AppError }
 /// `path` with symbolic links followed, so a link can't lead a change out of its folder.
 priv fn real_path(path: str) -> str needs { std.sys.Fs } fails { AppError } {
     std.sys.Fs.resolve(path) catch { e => fail io_error(path, e) }
+}
+
+priv fn read_file_in(home: str, path: str) -> Vec<u8> needs { std.sys.Fs } fails { AppError } {
+    let real = real_path(path)?
+    if !is_movable_path(real, real_path(home)?) { fail AppError.Refused { path: path.clone() } }
+    match path_kind(path)? {
+        .File => {}
+        .Nothing => fail AppError.Missing { path: path.clone() }
+        _ => fail AppError.Refused { path: path.clone() }
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(real, MAX_DOCUMENT_BYTES) catch {
+        e => {
+            // It is a regular file, so `Invalid` can only be the size limit.
+            if e.kind is .Invalid { fail AppError.Io { path: path.clone(), detail: "larger than 100 MB" } }
+            fail io_error(path, e)
+        }
+    }
+    if bytes.is_empty() { fail AppError.Io { path: path.clone(), detail: "the file is empty" } }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+/// `path` as an absolute path or one starting with `~/`, read from the working directory otherwise.
+pub fn from_working_dir(path: str) -> str needs { std.sys.Fs } fails { AppError } {
+    if path.starts_with("/") || path.starts_with("~/") { return path.clone() }
+    std.path.join(real_path(".")?, path)
 }
 
 priv fn make_parent(path: str) needs { std.sys.Fs } fails { AppError } {

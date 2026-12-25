@@ -1,11 +1,11 @@
 /// Command-line parsing, kept apart from `main` so it can be tested without a host.
 namespace marrow
 
-pub const USAGE: str = "usage: marrow capture \"<prompt>\" | list | approve <id> | skip <id>"
+pub const USAGE: str = "usage: marrow capture [--file <path>] \"<prompt>\" | list | approve <id> | skip <id>"
 
 @derive(std.Eq, std.Show)
 pub enum Command {
-    Capture { prompt: str },
+    Capture { prompt: str, file: Option<str> },
     List,
     Approve { id: i64 },
     Skip { id: i64 },
@@ -14,16 +14,21 @@ pub enum Command {
 /// `None` means the arguments don't form a command, so the caller prints `USAGE`.
 pub fn parse_command(args: [str]) -> Option<Command> {
     if args.len() == 1 && args[0] == "list" { return .Some(Command.List) }
+    if args.len() == 4 && args[0] == "capture" && args[1] == "--file" && !args[2].is_empty() {
+        return capture_command(args[3], .Some(args[2].clone()))
+    }
     if args.len() != 2 { return .None }
     match args[0] {
-        "capture" => {
-            let prompt = args[1].trim()
-            if prompt.is_empty() { .None } else { .Some(Command.Capture { prompt }) }
-        }
+        "capture" => capture_command(args[1], .None)
         "approve" => parse_id(args[1]).map { move id => Command.Approve { id } }
         "skip" => parse_id(args[1]).map { move id => Command.Skip { id } }
         _ => .None
     }
+}
+
+priv fn capture_command(text: str, move file: Option<str>) -> Option<Command> {
+    let prompt = text.trim()
+    if prompt.is_empty() { .None } else { .Some(Command.Capture { prompt, file: move file }) }
 }
 
 priv fn parse_id(text: str) -> Option<i64> {
@@ -35,21 +40,23 @@ priv fn parse_id(text: str) -> Option<i64> {
 
 /// `capture` for a `fork`: a sink can't move into a task, so this makes its own and closes
 /// `pieces` when done, which ends the reader's loop.
-priv fn capture_into(prompt: str, home: str, pieces: std.sync.Channel<str>) -> i64
-    needs { FsRead, SarvamApi, Db } fails { AppError }
+priv fn capture_into(prompt: str, file: Option<str>, home: str, pieces: std.sync.Channel<str>) -> i64
+    needs { FsRead, SarvamApi, DocAi, Db } fails { AppError }
 {
     let preview = pieces.sink()
     defer std.sync.Sink.release(move preview)
-    capture(prompt, home, preview)?
+    capture(prompt, file, home, preview)?
 }
 
-pub fn run_capture(prompt: str, home: str) -> u8 needs { FsRead, SarvamApi, Db, std.sys.Stdio, std.tasks.Tasks } {
+pub fn run_capture(prompt: str, file: Option<str>, home: str) -> u8
+    needs { FsRead, SarvamApi, DocAi, Db, std.sys.Stdio, std.tasks.Tasks }
+{
     let pieces = std.sync.Channel.new<str>(0)
     defer std.sync.Channel.release(move pieces)
     let printed = false
     try {
         let id = scope {
-            let worker = fork { capture_into(prompt, home, pieces)? }
+            let worker = fork { capture_into(prompt, file, home, pieces)? }
             loop {
                 let piece = pieces.recv() catch { std.sync.ChannelClosed {} => break }
                 // A closed terminal pipe shouldn't lose the draft, so keep going.
@@ -103,10 +110,11 @@ priv fn report(problem: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
+/// The effect comes before the title, because the model writes the title and could fake an effect in it.
 priv fn describe(item: Item) -> str {
     let effect = match item.action {
         .SaveDraft => "save draft"
         .MoveFile { src, dst } => "move $src -> $dst"
     }
-    "#${item.id} [${std.text.show(item.status)}] ${item.draft_title} ($effect)"
+    "#${item.id} [${std.text.show(item.status)}] ($effect) ${item.draft_title}"
 }

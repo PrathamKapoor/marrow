@@ -2,7 +2,7 @@
 namespace marrow
 
 priv fn new_item(title: str, action: Action) -> NewItem {
-    NewItem { source: Source.Capture, raw_input: "it's a \"test\"", draft_title: title.clone(), draft_body: "line 1\nनमस्ते", action: action.clone() }
+    NewItem { source: Source.Capture, raw_input: "it's a \"test\"", doc_extract: .None, draft_title: title.clone(), draft_body: "line 1\nनमस्ते", action: action.clone() }
 }
 
 priv const SAVE_OP: FileOp = FileOp { op_type: "save_draft", src_path: "", dst_path: "/d/1.md" }

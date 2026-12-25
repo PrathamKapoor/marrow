@@ -94,7 +94,7 @@ priv struct ChunkChoice { finish_reason: Option<str>, delta: ChunkDelta }
 @derive(std.Json)
 priv struct Chunk { choices: Vec<ChunkChoice> }
 
-/// Sarvam rejects a bad key with 403 here and 401 on other endpoints.
+/// Sarvam rejects a bad key with 403 on chat and 401 on Document AI.
 pub fn status_error(status: u16, body: str) -> AppError {
     if status == 401 || status == 403 { return AppError.Unauthorized { status } }
     AppError.Status { status, body: body.clone() }
@@ -163,7 +163,7 @@ pub fn StreamText.finish(s: StreamText) -> str fails { AppError } {
 pub layer SarvamLive(key: str): SarvamApi
     needs { http.Client, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
 {
-    fn complete(body: str) -> str fails { AppError } { decode_reply(post_chat(key, body)?)? }
+    fn complete(body: str) -> str fails { AppError } { decode_reply(send_for_text(chat_request(key, body)?)?)? }
     fn stream(body: str, preview: std.sync.Sink<str>) -> str fails { AppError } {
         // `http.Tls` isn't shareable between tasks, so each call makes its own.
         provide { http.tls.Live } { stream_chat(key, body, preview)? }
@@ -180,17 +180,21 @@ priv fn client_error(move err: http.ClientError) -> AppError {
     }
 }
 
-priv fn chat_request(key: str, body: str) -> http.ClientRequest fails { AppError } {
+priv fn with_key(move req: http.ClientRequest, key: str) -> http.ClientRequest fails { AppError } {
     try {
-        http.ClientRequest.post(CHAT_URL).with_header("api-subscription-key", key)?.with_json_body(body)
+        (move req).with_header("api-subscription-key", key)?
     } catch {
         // Not shown in detail: the rejected header value is the key.
         _ => fail AppError.Transport { detail: "SARVAM_API_KEY is not a valid header value" }
     }
 }
 
-priv fn post_chat(key: str, body: str) -> str needs { http.Client } fails { AppError } {
-    let req = chat_request(key, body)?
+priv fn chat_request(key: str, body: str) -> http.ClientRequest fails { AppError } {
+    with_key(http.ClientRequest.post(CHAT_URL).with_json_body(body), key)?
+}
+
+/// Sends `req` and returns the body of a 2xx reply; any other status is a typed failure.
+priv fn send_for_text(req: http.ClientRequest) -> str needs { http.Client } fails { AppError } {
     try { http.Client.execute(req)?.filter_status_ok()?.text()? } catch { e => fail client_error(move e) }
 }
 

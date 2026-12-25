@@ -20,6 +20,7 @@ pub enum Action {
 pub struct NewItem {
     pub source: Source,
     pub raw_input: str,
+    pub doc_extract: Option<str>,
     pub draft_title: str,
     pub draft_body: str,
     pub action: Action,
@@ -121,6 +122,7 @@ priv fn insert_item_at(path: str, item: NewItem) -> i64 needs { std.sys.Fs, std.
     let params: Vec<bsqlite.OwnedVal> = [
         bsqlite.OwnedVal.text(source_text(item.source)),
         bsqlite.OwnedVal.text(item.raw_input),
+        match item.doc_extract { .Some(text) => bsqlite.OwnedVal.text(text), .None => bsqlite.OwnedVal.Null },
         bsqlite.OwnedVal.text(item.draft_title),
         bsqlite.OwnedVal.text(item.draft_body),
         bsqlite.OwnedVal.text(kind),
@@ -130,7 +132,7 @@ priv fn insert_item_at(path: str, item: NewItem) -> i64 needs { std.sys.Fs, std.
     try {
         let db = open_db(path)?
         defer bsqlite.Database.close(move db)
-        let _ = db.exec_params("INSERT INTO items (source, raw_input, draft_title, draft_body, action_type, action_payload, created_at) VALUES (?,?,?,?,?,?,?)", params)?
+        let _ = db.exec_params("INSERT INTO items (source, raw_input, doc_extract, draft_title, draft_body, action_type, action_payload, created_at) VALUES (?,?,?,?,?,?,?,?)", params)?
         db.last_insert_rowid()
     } catch { e => fail sql_error(e) }
 }
