@@ -1,0 +1,216 @@
+/// Sarvam 105B client: typed errors, structured JSON calls and guarded streaming.
+namespace marrow
+
+pub const CHAT_URL: str = "https://api.sarvam.ai/v2/chat/completions"
+priv const MODEL: str = "sarvam-105b"
+/// "none" turns reasoning off. `null` leaves it on, which costs seconds and tokens.
+priv const REASONING_EFFORT: str = "none"
+priv const MAX_TOKENS: u64 = 4096
+
+/// The app's whole reach into Sarvam: one request in, text out.
+pub shareable service SarvamApi {
+    /// Non-streaming call; returns the reply's content.
+    fn complete(body: str) -> str fails { AppError };
+    /// Streaming call; returns the full text once `[DONE]` arrives. Pieces go to `preview` on the
+    /// way, and a closed `preview` doesn't stop the call.
+    fn stream(body: str, preview: std.sync.Sink<str>) -> str fails { AppError };
+}
+
+// --- Requests ---
+
+@derive(std.Json)
+priv struct Message { role: str, content: str }
+
+@derive(std.Json)
+priv struct JsonSchema { name: str, strict: bool, schema: std.json.Value }
+
+@derive(std.Json)
+priv struct ResponseFormat { type: str, json_schema: JsonSchema }
+
+@derive(std.Json)
+priv struct JsonRequest {
+    model: str,
+    reasoning_effort: str,
+    max_tokens: u64,
+    messages: Vec<Message>,
+    response_format: ResponseFormat,
+}
+
+@derive(std.Json)
+priv struct StreamRequest {
+    model: str,
+    reasoning_effort: str,
+    max_tokens: u64,
+    stream: bool,
+    messages: Vec<Message>,
+}
+
+priv fn messages(system: str, user: str) -> Vec<Message> {
+    [Message { role: "system", content: system.clone() }, Message { role: "user", content: user.clone() }]
+}
+
+/// Request whose reply must match `schema`, a JSON Schema.
+pub fn json_request(system: str, user: str, name: str, schema: str) -> str fails { AppError } {
+    let parsed = std.json.Value.parse(schema) catch { _ => fail AppError.BadReply { detail: "invalid schema $name" } }
+    std.json.encode(JsonRequest {
+        model: MODEL,
+        reasoning_effort: REASONING_EFFORT,
+        max_tokens: MAX_TOKENS,
+        messages: messages(system, user),
+        response_format: ResponseFormat {
+            type: "json_schema",
+            json_schema: JsonSchema { name: name.clone(), strict: true, schema: move parsed },
+        },
+    })
+}
+
+pub fn stream_request(system: str, user: str) -> str {
+    std.json.encode(StreamRequest {
+        model: MODEL,
+        reasoning_effort: REASONING_EFFORT,
+        max_tokens: MAX_TOKENS,
+        stream: true,
+        messages: messages(system, user),
+    })
+}
+
+// --- Replies ---
+
+@derive(std.Json)
+priv struct ReplyMessage { content: Option<str> }
+
+@derive(std.Json)
+priv struct Choice { finish_reason: Option<str>, message: ReplyMessage }
+
+@derive(std.Json)
+priv struct Reply { choices: Vec<Choice> }
+
+@derive(std.Json)
+priv struct ChunkDelta { content: Option<str> }
+
+@derive(std.Json)
+priv struct ChunkChoice { finish_reason: Option<str>, delta: ChunkDelta }
+
+@derive(std.Json)
+priv struct Chunk { choices: Vec<ChunkChoice> }
+
+/// Sarvam rejects a bad key with 403 here and 401 on other endpoints.
+pub fn status_error(status: u16, body: str) -> AppError {
+    if status == 401 || status == 403 { return AppError.Unauthorized { status } }
+    AppError.Status { status, body: body.clone() }
+}
+
+priv fn check_finished(reason: Option<str>) fails { AppError } {
+    if reason is .Some(r) && r != "stop" { fail AppError.Incomplete { finish_reason: r.clone() } }
+}
+
+/// Reads the text out of a non-streaming reply.
+pub fn decode_reply(text: str) -> str fails { AppError } {
+    let reply = std.json.decode<Reply>(text) catch {
+        e => fail AppError.BadReply { detail: std.text.show(e) }
+    }
+    if reply.choices.is_empty() { fail AppError.BadReply { detail: "no choices" } }
+    check_finished(reply.choices[0].finish_reason)?
+    let content = trim_leading_blank_lines(reply.choices[0].message.content ?? "")
+    if content.is_empty() { fail AppError.BadReply { detail: "empty reply" } }
+    content.to_owned()
+}
+
+/// Drops blank lines before the first text, keeping that line's own indentation.
+pub fn trim_leading_blank_lines(text: str) -> view str from { text } {
+    let start: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == '\n' { start = i + 1 } else if b != ' ' && b != '\t' && b != '\r' { return text[start..text.len()] }
+    }
+    ""
+}
+
+/// Collects a streamed reply. Live and mock providers both run on it, so the tests cover the
+/// `[DONE]` guard the live path uses.
+pub struct StreamText { priv text: str = "", priv done: bool = false }
+
+/// Takes one SSE `data` payload and returns the text to preview, if any.
+pub fn StreamText.push(mut s: StreamText, data: str) -> Option<str> fails { AppError } {
+    if data == "[DONE]" { s.done = true; return .None }
+    let chunk = std.json.decode<Chunk>(data) catch {
+        e => fail AppError.BadReply { detail: "stream chunk: ${std.text.show(e)}" }
+    }
+    // The usage chunk has no choices.
+    if chunk.choices.is_empty() { return .None }
+    check_finished(chunk.choices[0].finish_reason)?
+    let piece = chunk.choices[0].delta.content ?? ""
+    if piece.is_empty() { return .None }
+    let started = !trim_leading_blank_lines(s.text).is_empty()
+    s.text.push(piece)
+    if started { return .Some(piece.clone()) }
+    let first = trim_leading_blank_lines(s.text)
+    if first.is_empty() { .None } else { .Some(first.to_owned()) }
+}
+
+pub fn StreamText.is_done(s: StreamText) -> bool { s.done }
+
+/// The whole text, or a typed failure if the stream ended early.
+pub fn StreamText.finish(s: StreamText) -> str fails { AppError } {
+    if !s.done { fail AppError.TruncatedStream }
+    let text = trim_leading_blank_lines(s.text)
+    if text.is_empty() { fail AppError.BadReply { detail: "empty reply" } }
+    text.to_owned()
+}
+
+// --- Live provider ---
+
+pub layer SarvamLive(key: str): SarvamApi
+    needs { http.Client, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
+{
+    fn complete(body: str) -> str fails { AppError } { decode_reply(post_chat(key, body)?)? }
+    fn stream(body: str, preview: std.sync.Sink<str>) -> str fails { AppError } {
+        // `http.Tls` isn't shareable between tasks, so each call makes its own.
+        provide { http.tls.Live } { stream_chat(key, body, preview)? }
+    }
+}
+
+priv fn client_error(move err: http.ClientError) -> AppError {
+    match move err {
+        http.ClientError.Request { kind, .. } => AppError.Transport { detail: std.text.show(kind) }
+        http.ClientError.Response { status, body, kind, .. } => {
+            if status >= 200 && status < 300 { return AppError.Transport { detail: std.text.show(kind) } }
+            status_error(status, std.text.from_utf8_slice(body.view_of()) ?? "<non-utf8 body>")
+        }
+    }
+}
+
+priv fn chat_request(key: str, body: str) -> http.ClientRequest fails { AppError } {
+    try {
+        http.ClientRequest.post(CHAT_URL).with_header("api-subscription-key", key)?.with_json_body(body)
+    } catch {
+        // Not shown in detail: the rejected header value is the key.
+        _ => fail AppError.Transport { detail: "SARVAM_API_KEY is not a valid header value" }
+    }
+}
+
+priv fn post_chat(key: str, body: str) -> str needs { http.Client } fails { AppError } {
+    let req = chat_request(key, body)?
+    try { http.Client.execute(req)?.filter_status_ok()?.text()? } catch { e => fail client_error(move e) }
+}
+
+priv fn stream_chat(key: str, body: str, preview: std.sync.Sink<str>) -> str
+    needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { AppError }
+{
+    let req = chat_request(key, body)?.with_timeout(http.ClientTimeout.streaming())
+    let s = http.HttpStream.open(req, http.StreamConfig.default()) catch { e => fail client_error(move e) }
+    defer http.HttpStream.close(move s)
+    if !s.is_ok() {
+        let status = s.status()
+        let text = s.read_all_text() catch { http.ClientError.Request { .. } | http.ClientError.Response { .. } => "<unreadable body>" }
+        fail status_error(status, text)
+    }
+    let parser = http.SseParser.new()
+    let collected = StreamText {}
+    while !collected.is_done() {
+        let next = s.next_sse(mut parser) catch { e => fail client_error(move e) }
+        let .Some(event) = next else { break }
+        if collected.push(event.data)? is .Some(piece) { let _ = preview.send(piece.clone()) }
+    }
+    collected.finish()?
+}

@@ -1,0 +1,35 @@
+/// Every failure the app raises. One closed set, because a `fork` may raise only one error type and
+/// a catch-all arm can only use the error's value when there is one type.
+namespace marrow
+
+@derive(std.Eq, std.Show)
+pub enum AppError {
+    // Sarvam
+    Unauthorized { status: u16 },
+    Status { status: u16, body: str },
+    Transport { detail: str },
+    BadReply { detail: str },
+    /// The stream closed before `[DONE]`, so the text can't be trusted to be whole.
+    TruncatedStream,
+    /// The model stopped for another reason than finishing, such as `length`.
+    Incomplete { finish_reason: str },
+    /// The model's plan can't be carried out as written.
+    BadPlan { detail: str },
+    // Db
+    NotFound { id: i64 },
+    NotPending { id: i64, status: Status },
+    Sql { detail: str },
+    /// A stored row doesn't decode into its type.
+    BadRow { detail: str },
+    /// A file change failed and its approval couldn't be taken back: the item says approved, but
+    /// nothing changed on disk.
+    Stuck { id: i64, detail: str },
+    // Files
+    Missing { path: str },
+    AlreadyExists { path: str },
+    /// Outside the folders the app may change.
+    Refused { path: str },
+    Io { path: str, detail: str },
+    /// Printing to the terminal failed.
+    Output { detail: str },
+}

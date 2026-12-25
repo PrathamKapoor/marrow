@@ -1,0 +1,20 @@
+/// Offline `SarvamApi` providers for tests.
+namespace marrow
+
+/// Answers `complete` with the raw reply JSON and `stream` with recorded SSE payloads.
+pub layer SarvamMock(reply: str, events: Vec<str>): SarvamApi {
+    fn complete(_body: str) -> str fails { AppError } { decode_reply(reply)? }
+    fn stream(_body: str, preview: std.sync.Sink<str>) -> str fails { AppError } {
+        let collected = StreamText {}
+        for data in events {
+            if collected.push(data)? is .Some(piece) { let _ = preview.send(piece.clone()) }
+        }
+        collected.finish()?
+    }
+}
+
+/// Rejects every call with an HTTP status, through the same mapping as the live client.
+pub layer SarvamRejects(status: u16): SarvamApi {
+    fn complete(_body: str) -> str fails { AppError } { fail status_error(status, "denied") }
+    fn stream(_body: str, _preview: std.sync.Sink<str>) -> str fails { AppError } { fail status_error(status, "denied") }
+}

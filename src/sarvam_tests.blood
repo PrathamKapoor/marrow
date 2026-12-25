@@ -1,0 +1,78 @@
+/// Offline Sarvam client tests on recorded payload shapes.
+namespace marrow
+
+priv const REPLY_OK: str = r#"{"id":"x","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"\n\n  Namaste","reasoning_content":null}}],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}"#
+priv const EV_ROLE: str = r#"{"id":"x","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}"#
+priv const EV_BLANK: str = r#"{"id":"x","choices":[{"index":0,"delta":{"content":"\n\n"},"finish_reason":null}]}"#
+priv const EV_HELLO: str = r#"{"id":"x","choices":[{"index":0,"delta":{"content":"\nHello"},"finish_reason":null}]}"#
+priv const EV_WORLD: str = r#"{"id":"x","choices":[{"index":0,"delta":{"content":"\n\nworld"},"finish_reason":null}]}"#
+priv const EV_STOP: str = r#"{"id":"x","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#
+priv const EV_LENGTH: str = r#"{"id":"x","choices":[{"index":0,"delta":{},"finish_reason":"length"}]}"#
+priv const EV_USAGE: str = r#"{"id":"x","choices":[],"usage":{"prompt_tokens":16,"completion_tokens":4,"total_tokens":20}}"#
+
+/// Streams `events`; returns the outcome and everything sent to the preview.
+priv fn run_stream(events: Vec<str>) -> (Result<str, AppError>, str) {
+    let pieces = std.sync.Channel.new<str>(0)
+    let out = pieces.sink()
+    let got: Result<str, AppError> = provide { SarvamMock(REPLY_OK, events) } { try SarvamApi.stream("{}", out) }
+    std.sync.Sink.release(move out)
+    (move got, std.text.join(std.sync.Channel.into_vec(move pieces), "|"))
+}
+
+test "a valid 105B reply gives its text without leading blank lines" {
+    provide { SarvamMock(REPLY_OK, []) } { assert SarvamApi.complete("{}")? == "  Namaste" }
+}
+
+test "401 and 403 are Unauthorized on both calls, other statuses are not" {
+    for status in [401u16, 403u16] {
+        provide { SarvamRejects(status) } {
+            let whole: Result<str, AppError> = try SarvamApi.complete("{}")
+            assert whole.err() == .Some(AppError.Unauthorized { status })
+            let pieces = std.sync.Channel.new<str>(0)
+            let out = pieces.sink()
+            let streamed: Result<str, AppError> = try SarvamApi.stream("{}", out)
+            std.sync.Sink.release(move out)
+            std.sync.Channel.release(move pieces)
+            assert streamed.err() == .Some(AppError.Unauthorized { status })
+        }
+    }
+    assert status_error(429, "slow down") == AppError.Status { status: 429, body: "slow down" }
+}
+
+test "a stream ending in [DONE] gives trimmed text and preview" {
+    let (got, preview) = run_stream([EV_ROLE, EV_BLANK, EV_HELLO, EV_WORLD, EV_STOP, EV_USAGE, "[DONE]"])
+    assert got == .Ok("Hello\n\nworld")
+    assert preview == "Hello|\n\nworld"
+}
+
+test "a stream that closes without [DONE] is a typed error, even after stop" {
+    let (cut, _) = run_stream([EV_ROLE, EV_HELLO])
+    assert cut == .Err(AppError.TruncatedStream)
+    let (stopped, _) = run_stream([EV_HELLO, EV_STOP, EV_USAGE])
+    assert stopped == .Err(AppError.TruncatedStream)
+    let (empty, _) = run_stream([])
+    assert empty == .Err(AppError.TruncatedStream)
+}
+
+test "a stream cut off by the token limit is not a finished draft" {
+    let (got, _) = run_stream([EV_HELLO, EV_LENGTH, "[DONE]"])
+    assert got == .Err(AppError.Incomplete { finish_reason: "length" })
+}
+
+test "malformed or empty replies are BadReply, not traps" {
+    for reply in ["", "{\"choices\":", "{\"choices\":[]}", "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":null}}]}"] {
+        let got: Result<str, AppError> = try decode_reply(reply)
+        assert got.err() is .Some(AppError.BadReply { .. })
+    }
+    let (bad, _) = run_stream(["{\"error\":{\"message\":\"overloaded\"}}", "[DONE]"])
+    assert bad.err() is .Some(AppError.BadReply { .. })
+}
+
+test "requests always turn reasoning off" {
+    let plan = json_request("s", "u", "plan", "{\"type\":\"object\"}")?
+    assert plan.contains("\"reasoning_effort\":\"none\"")
+    assert plan.contains("\"strict\":true,\"schema\":{\"type\":\"object\"}")
+    let draft = stream_request("s", "u")
+    assert draft.contains("\"reasoning_effort\":\"none\"")
+    assert draft.contains("\"stream\":true")
+}

@@ -1,0 +1,106 @@
+/// Approved actions: what changes on disk, what is logged, and what is refused.
+namespace marrow
+
+priv fn queued(title: str, action: Action) -> i64 needs { Db } fails { AppError } {
+    Db.insert_item(NewItem { source: Source.Capture, raw_input: "x", draft_title: title.clone(), draft_body: "Body", action: action.clone() })?
+}
+
+test "approving a draft writes one Markdown file and logs it, once" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive("/Users/me", "/data") } {
+            let id = queued("Reply: to  Landlord!", Action.SaveDraft)?
+            let op = approve(id, "/data/drafts")?
+            assert op == FileOp { op_type: "save_draft", src_path: "", dst_path: "/data/drafts/1-reply-to-landlord.md" }
+            assert std.sys.Fs.read_text(op.dst_path)? == "# Reply: to  Landlord!\n\nBody\n"
+            assert Db.get_item(id)?.status == Status.Approved
+            let log = Db.undo_entries(id)?
+            assert log.len() == 1 && log[0].op == op
+            let again: Result<FileOp, AppError> = try approve(id, "/data/drafts")
+            assert again.err() == .Some(AppError.NotPending { id, status: Status.Approved })
+        }
+    }
+}
+
+test "a title with no ASCII letters still gets a file name" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive("/Users/me", "/data") } {
+            assert approve(queued("नमस्ते", Action.SaveDraft)?, "/data/drafts")?.dst_path == "/data/drafts/1-draft.md"
+        }
+    }
+}
+
+test "approving a move moves the file and logs both paths" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/Users/me")?
+        std.sys.write_text("/Users/me/a.pdf", "pdf")?
+        provide { DbLive("/data/marrow.db"), FsWriteLive("/Users/me", "/data") } {
+            let id = queued("File it", Action.MoveFile { src: "/Users/me/a.pdf", dst: "/Users/me/Bills/a.pdf" })?
+            let _ = approve(id, "/data/drafts")?
+            assert !std.sys.Fs.exists("/Users/me/a.pdf")?
+            assert std.sys.Fs.read_text("/Users/me/Bills/a.pdf")? == "pdf"
+            assert Db.undo_entries(id)?[0].op == FileOp { op_type: "move_file", src_path: "/Users/me/a.pdf", dst_path: "/Users/me/Bills/a.pdf" }
+        }
+    }
+}
+
+test "a refused change overwrites nothing, stays pending and leaves no undo record" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/Users/me")?
+        std.sys.Fs.make_dir_all("/etc")?
+        std.sys.write_text("/Users/me/a.pdf", "a")?
+        std.sys.write_text("/Users/me/b.pdf", "b")?
+        provide { DbLive("/data/marrow.db"), FsWriteLive("/Users/me", "/data") } {
+            for dst in ["/Users/me/b.pdf", "/etc/a.pdf", "/Users/me/../you/a.pdf", "/Users/me/.zshrc", "/Users/me/Library/a.pdf", "/Users/me/LIBRARY/a.pdf"] {
+                let id = queued("Move", Action.MoveFile { src: "/Users/me/a.pdf", dst: dst.clone() })?
+                let got: Result<FileOp, AppError> = try approve(id, "/data/drafts")
+                assert got.is_err()
+                assert Db.get_item(id)?.status == Status.Pending
+                assert Db.undo_entries(id)?.is_empty()
+            }
+            assert std.sys.Fs.read_text("/Users/me/a.pdf")? == "a"
+            assert std.sys.Fs.read_text("/Users/me/b.pdf")? == "b"
+
+            let outside: Result<(), AppError> = try FsWrite.write_new("/data/../x.md", "x")
+            assert outside.err() is .Some(AppError.Refused { .. })
+        }
+    }
+}
+
+/// Fails every write, naming how many undo records item 1 had when asked.
+priv layer FsWriteProbe: FsWrite needs { Db } {
+    fn write_new(path: str, _text: str) fails { AppError } {
+        fail AppError.Io { path: path.clone(), detail: "undo records: ${Db.undo_entries(1)?.len()}" }
+    }
+    fn move_new(src: str, _dst: str) fails { AppError } { fail AppError.Missing { path: src.clone() } }
+}
+
+test "the undo record exists before the file changes, and goes away if the change fails" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, DbLive("/data/marrow.db"), FsWriteProbe } {
+        let id = queued("Note", Action.SaveDraft)?
+        let got: Result<FileOp, AppError> = try approve(id, "/d")
+        assert got.err() == .Some(AppError.Io { path: "/d/1-note.md", detail: "undo records: 1" })
+        assert Db.undo_entries(id)?.is_empty()
+        assert Db.get_item(id)?.status == Status.Pending
+    }
+}
+
+// Uses a real temporary folder, because `MemFs` has no way to make a link.
+test "a symbolic link can't lead a write or a move out of its folder" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("marrow")?
+        defer std.r#test.TempDir.close(move t)?
+        let (home, data, outside) = (t.join("home")?, t.join("data")?, t.join("outside")?)
+        for dir in [home.clone(), data.clone(), outside.clone()] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text("$home/a.txt", "a")?
+        std.sys.Fs.symlink(outside, "$home/link")?
+        std.sys.Fs.symlink(outside, "$data/drafts")?
+        provide { FsWriteLive(home, data) } {
+            let moved: Result<(), AppError> = try FsWrite.move_new("$home/a.txt", "$home/link/a.txt")
+            assert moved.err() is .Some(AppError.Refused { .. })
+            let written: Result<(), AppError> = try FsWrite.write_new("$data/drafts/1.md", "x")
+            assert written.err() is .Some(AppError.Refused { .. })
+            FsWrite.move_new("$home/a.txt", "$home/b.txt")?
+        }
+        assert std.sys.Fs.list(outside)?.is_empty()
+    }
+}

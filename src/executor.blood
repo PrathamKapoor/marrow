@@ -1,0 +1,53 @@
+/// Local execution: the only module that holds `FsWrite`. It runs on an explicit approval.
+namespace marrow
+
+/// Carries out a pending item and returns what changed. The undo record is logged first, and taken
+/// back if the change fails.
+pub fn approve(id: i64, drafts_dir: str) -> FileOp needs { FsWrite, Db } fails { AppError } {
+    let item = Db.get_item(id)?
+    let op = planned_op(item, drafts_dir)
+    let undo_id = Db.begin_approval(id, op)?
+    let changed: Result<(), AppError> = try run_op(item, op)
+    if move changed is .Err(e) {
+        let undone: Result<(), AppError> = try Db.cancel_approval(id, undo_id)
+        if undone is .Err(why) {
+            fail AppError.Stuck { id, detail: "${std.text.show(e)}, then ${std.text.show(why)}" }
+        }
+        fail e
+    }
+    op
+}
+
+priv fn planned_op(item: Item, drafts_dir: str) -> FileOp {
+    match item.action {
+        .SaveDraft => FileOp { op_type: "save_draft", src_path: "", dst_path: std.path.join(drafts_dir, "${item.id}-${slug(item.draft_title)}.md") }
+        .MoveFile { src, dst } => FileOp { op_type: "move_file", src_path: src.clone(), dst_path: dst.clone() }
+    }
+}
+
+priv fn run_op(item: Item, op: FileOp) needs { FsWrite } fails { AppError } {
+    match item.action {
+        .SaveDraft => FsWrite.write_new(op.dst_path, "# ${item.draft_title}\n\n${item.draft_body}\n")?
+        .MoveFile { src, dst } => FsWrite.move_new(src, dst)?
+    }
+}
+
+priv const MAX_SLUG: u64 = 48
+
+/// A file name part made of `title`'s ASCII letters and digits; "draft" if it has none.
+priv fn slug(title: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let gap = false
+    for i in 0..title.len() {
+        if out.len() >= MAX_SLUG { break }
+        let b = title.byte(i)
+        let lower = if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+        if (lower >= 'a' && lower <= 'z') || (lower >= '0' && lower <= '9') {
+            if gap && out.len() > 0 { out.push_byte('-') }
+            gap = false
+            out.push_byte(lower)
+        } else { gap = true }
+    }
+    if out.is_empty() { return "draft" }
+    out.to_str() ?? "draft"
+}

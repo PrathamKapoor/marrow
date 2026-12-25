@@ -1,0 +1,136 @@
+/// The drafter's flow, and the proof that it can't change files.
+namespace marrow
+
+priv const HOME: str = "/Users/me"
+priv const EVENTS: [str; 3] = [
+    r#"{"choices":[{"delta":{"content":"\nDear landlord,"},"finish_reason":null}]}"#,
+    r#"{"choices":[{"delta":{"content":" the tap leaks."},"finish_reason":"stop"}]}"#,
+    "[DONE]",
+]
+
+priv fn plan_reply(action: str, src: str, dst: str) -> str {
+    r#"{"choices":[{"finish_reason":"stop","message":{"content":"{\"title\":\"Letter to landlord\",\"action\":\"ACTION\",\"src\":\"SRC\",\"dst\":\"DST\"}"}}]}"#
+        .replace("ACTION", action).replace("SRC", src).replace("DST", dst)
+}
+
+/// `Db` without a filesystem: accepts one insert and refuses everything else.
+priv layer DbStub: Db {
+    fn insert_item(_item: NewItem) -> i64 fails { AppError } { 1 }
+    fn get_item(id: i64) -> Item fails { AppError } { fail AppError.NotFound { id } }
+    fn list_items() -> Vec<Item> fails { AppError } { [] }
+    fn skip_item(id: i64) fails { AppError } { fail AppError.NotFound { id } }
+    fn begin_approval(id: i64, _op: FileOp) -> i64 fails { AppError } { fail AppError.NotFound { id } }
+    fn cancel_approval(id: i64, _undo_id: i64) fails { AppError } { fail AppError.NotFound { id } }
+    fn undo_entries(_item_id: i64) -> Vec<UndoEntry> fails { AppError } { [] }
+}
+
+/// Says one regular file exists and nothing else does.
+priv layer OneFile(path: str): FsRead {
+    fn kind_of(asked: str) -> PathKind fails { AppError } { if asked == path { PathKind.File } else { PathKind.Nothing } }
+}
+
+priv fn capture_quietly(prompt: str) -> Result<i64, AppError> needs { FsRead, SarvamApi, Db } {
+    let pieces = std.sync.Channel.new<str>(0)
+    let preview = pieces.sink()
+    let got: Result<i64, AppError> = try capture(prompt, HOME, preview)
+    std.sync.Sink.release(move preview)
+    std.sync.Channel.release(move pieces)
+    got
+}
+
+// A test root must provide every service its callees need, or it doesn't compile. This one provides
+// neither `FsWrite` nor `std.sys.Fs`, so it stops compiling the day the drafter can change a file.
+// tools/check-sandbox.sh covers the reverse: a drafter that tries is refused.
+test "the drafter runs with no file-writing capability in existence" {
+    provide { OneFile("/Users/me/a.pdf"), DbStub } {
+        provide { SarvamMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()) } { assert capture_quietly("write") == .Ok(1) }
+        provide { SarvamMock(plan_reply("move_file", "~/a.pdf", "~/b.pdf"), []) } { assert capture_quietly("move") == .Ok(1) }
+    }
+}
+
+test "a finished draft is queued for review and touches no other file" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsReadLive, SarvamMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()) } {
+            let .Ok(id) = capture_quietly("tell the landlord") else { assert false; return }
+            let item = Db.get_item(id)?
+            assert item.draft_title == "Letter to landlord"
+            assert item.draft_body == "Dear landlord, the tap leaks."
+            assert item.raw_input == "tell the landlord"
+            assert item.action == Action.SaveDraft
+            assert item.status == Status.Pending && item.prism_route == Route.Review
+        }
+        for entry in std.sys.Fs.list("/data")? { assert entry.name.starts_with("marrow.db") }
+    }
+}
+
+test "a planned move only queues absolute paths and leaves the file where it is" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/Users/me/Documents")?
+        std.sys.write_text("/Users/me/bill.pdf", "pdf")?
+        provide { DbLive("/data/marrow.db"), FsReadLive, SarvamMock(plan_reply("move_file", "~/bill.pdf", "~/Documents"), []) } {
+            let .Ok(id) = capture_quietly("file the bill") else { assert false; return }
+            assert Db.get_item(id)?.action == Action.MoveFile { src: "/Users/me/bill.pdf", dst: "/Users/me/Documents/bill.pdf" }
+        }
+        assert std.sys.Fs.exists("/Users/me/bill.pdf")?
+        assert !std.sys.Fs.exists("/Users/me/Documents/bill.pdf")?
+    }
+}
+
+test "truncated streams, bad keys and unsafe plans queue nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), OneFile("/Users/me/a.pdf") } {
+            let cut: Vec<str> = [EVENTS[0].clone(), EVENTS[1].clone()]
+            provide { SarvamMock(plan_reply("save_draft", "", ""), cut) } {
+                assert capture_quietly("x") == .Err(AppError.TruncatedStream)
+            }
+            provide { SarvamRejects(403) } { assert capture_quietly("x") == .Err(AppError.Unauthorized { status: 403 }) }
+            provide { SarvamMock(plan_reply("delete_file", "~/a.pdf", ""), []) } {
+                assert capture_quietly("x").err() is .Some(AppError.BadPlan { .. })
+            }
+            provide { SarvamMock(plan_reply("move_file", "~/a.pdf", "~/Library/LaunchAgents/a.plist"), []) } {
+                assert capture_quietly("x").err() is .Some(AppError.Refused { .. })
+            }
+            provide { SarvamMock(plan_reply("move_file", "~/gone.pdf", "~/b.pdf"), []) } {
+                assert capture_quietly("x") == .Err(AppError.Missing { path: "/Users/me/gone.pdf" })
+            }
+            provide { SarvamMock(plan_reply("move_file", "~/a.pdf", "~/b\\\\u001b[2K.pdf"), []) } {
+                assert capture_quietly("x").err() == .Some(AppError.BadPlan { detail: "control characters" })
+            }
+            assert Db.list_items()?.is_empty()
+        }
+    }
+}
+
+test "a destination ending in a slash is a folder even before it exists" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), OneFile("/Users/me/a.pdf"), SarvamMock(plan_reply("move_file", "~/a.pdf", "~/Bills/"), []) } {
+            let .Ok(id) = capture_quietly("x") else { assert false; return }
+            assert Db.get_item(id)?.action == Action.MoveFile { src: "/Users/me/a.pdf", dst: "/Users/me/Bills/a.pdf" }
+        }
+    }
+}
+
+/// Knows one file and one folder. Asking about any other path fails with `Io`, as a protected
+/// folder does.
+priv layer ProbeTrap(file: str, folder: str): FsRead {
+    fn kind_of(asked: str) -> PathKind fails { AppError } {
+        if asked == file { return PathKind.File }
+        if asked == folder { return PathKind.Folder }
+        fail AppError.Io { path: asked.clone(), detail: "probed" }
+    }
+}
+
+test "a folder src is Refused, and a protected dst is Refused without being probed" {
+    provide { ProbeTrap("/Users/me/a.pdf", HOME), DbStub } {
+        for dst in ["~/Library/Mail/a.pdf", "~/.ssh/a.pdf", "/Users/you/a.pdf", "/etc", "~/../you"] {
+            provide { SarvamMock(plan_reply("move_file", "~/a.pdf", dst), []) } {
+                assert capture_quietly("x").err() == .Some(AppError.Refused { path: absolute_path(dst, HOME) })
+            }
+        }
+        // The home folder itself is still a valid folder to move into.
+        provide { SarvamMock(plan_reply("move_file", "~/a.pdf", HOME), []) } { assert capture_quietly("x") == .Ok(1) }
+    }
+    provide { ProbeTrap("/Users/me/a.pdf", "/Users/me/Bills"), DbStub, SarvamMock(plan_reply("move_file", "~/Bills", "~/b"), []) } {
+        assert capture_quietly("x") == .Err(AppError.Refused { path: "/Users/me/Bills" })
+    }
+}

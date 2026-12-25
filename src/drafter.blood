@@ -1,0 +1,84 @@
+/// Intake and drafting. Every function here is limited to `needs { FsRead, SarvamApi, Db }`, so the
+/// compiler refuses any path from a prompt or a model reply to a file change.
+namespace marrow
+
+@derive(std.Json)
+priv struct Plan { title: str, action: str, src: str, dst: str }
+
+priv const PLAN_SCHEMA: str = r#"{"type":"object","properties":{"title":{"type":"string"},"action":{"type":"string","enum":["save_draft","move_file"]},"src":{"type":"string"},"dst":{"type":"string"}},"required":["title","action","src","dst"],"additionalProperties":false}"#
+
+priv const PLAN_SYSTEM: str = """
+You plan the next step for someone who is procrastinating. Reply with JSON only.
+title: what the finished work is, in at most eight words.
+action: "move_file" only when the user asks to move or rename one file and gives its path. Otherwise "save_draft".
+src, dst: for "move_file", the paths as the user wrote them, with dst including the file name. Otherwise empty strings.
+"""
+
+priv const DRAFT_SYSTEM: str = """
+Write the finished piece of work the user has been putting off, ready to use, in Markdown.
+Write the work itself, with no introduction and no comments about it.
+Where a fact is missing, leave a short [placeholder]. Never invent names, dates or amounts.
+"""
+
+/// Plans `prompt`, drafts the work and queues it for review; returns the new item's id.
+/// Draft text goes to `preview` as it arrives. Nothing is queued unless the draft is complete.
+pub fn capture(prompt: str, home: str, preview: std.sync.Sink<str>) -> i64
+    needs { FsRead, SarvamApi, Db } fails { AppError }
+{
+    let plan = make_plan(prompt)?
+    let action = plan_action(plan, home)?
+    let body = match action {
+        .SaveDraft => SarvamApi.stream(stream_request(DRAFT_SYSTEM, prompt), preview)?
+        .MoveFile { src, dst } => "Move `$src` to `$dst`."
+    }
+    Db.insert_item(NewItem {
+        source: Source.Capture,
+        raw_input: prompt.clone(),
+        draft_title: plan.title.trim(),
+        draft_body: move body,
+        action: move action,
+    })?
+}
+
+priv fn make_plan(prompt: str) -> Plan needs { SarvamApi } fails { AppError } {
+    let reply = SarvamApi.complete(json_request(PLAN_SYSTEM, prompt, "plan", PLAN_SCHEMA)?)?
+    let plan = std.json.decode<Plan>(reply) catch { e => fail AppError.BadPlan { detail: std.text.show(e) } }
+    if plan.title.trim().is_empty() { fail AppError.BadPlan { detail: "no title" } }
+    // `list` prints these for approval, so they must not be able to rewrite the terminal line.
+    if has_control_bytes(plan.title) || has_control_bytes(plan.src) || has_control_bytes(plan.dst) {
+        fail AppError.BadPlan { detail: "control characters" }
+    }
+    plan
+}
+
+priv fn plan_action(plan: Plan, home: str) -> Action needs { FsRead } fails { AppError } {
+    if plan.action == "save_draft" { return Action.SaveDraft }
+    if plan.action != "move_file" { fail AppError.BadPlan { detail: "unknown action ${plan.action}" } }
+    let src = absolute_path(plan.src, home)
+    if !is_movable_path(src, home) { fail AppError.Refused { path: src } }
+    match FsRead.kind_of(src)? {
+        .File => {}
+        .Nothing => fail AppError.Missing { path: src }
+        _ => fail AppError.Refused { path: src }
+    }
+    let dst = absolute_path(plan.dst, home)
+    // Checked before looking at the disk, so a bad plan can't probe other folders. `home` itself is
+    // fine as a folder to move into.
+    if !is_movable_path(dst, home) && dst != std.path.normalize(home) { fail AppError.Refused { path: dst } }
+    if plan.dst.ends_with("/") || FsRead.kind_of(dst)? is .Folder {
+        let parts = src.split("/")
+        dst = std.path.join(dst, parts[parts.len() - 1])
+    }
+    if !is_movable_path(dst, home) { fail AppError.Refused { path: dst } }
+    Action.MoveFile { src, dst }
+}
+
+priv fn has_control_bytes(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) < 32 || text.byte(i) == 127 { return true } }
+    false
+}
+
+priv fn absolute_path(path: str, home: str) -> str {
+    let full = if path.starts_with("~/") { "$home/${path[2..path.len()]}" } else { path.clone() }
+    std.path.normalize(full)
+}

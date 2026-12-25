@@ -1,0 +1,306 @@
+/// Local state: the `items` queue and the `undo_log`, behind the typed `Db` capability.
+namespace marrow
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Source { Pulse, Capture }
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Route { Auto, Review, Snooze }
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Status { Pending, Approved, AutoDone, Undone, Skipped }
+
+/// What approving an item does. Paths are absolute.
+@derive(std.Eq, std.Show)
+pub enum Action {
+    SaveDraft,
+    MoveFile { src: str, dst: str },
+}
+
+pub struct NewItem {
+    pub source: Source,
+    pub raw_input: str,
+    pub draft_title: str,
+    pub draft_body: str,
+    pub action: Action,
+}
+
+@derive(std.Eq, std.Show)
+pub struct Item {
+    pub id: i64,
+    pub source: Source,
+    pub raw_input: str,
+    pub doc_extract: Option<str>,
+    pub draft_title: str,
+    pub draft_body: str,
+    pub action: Action,
+    pub prism_route: Route,
+    pub prism_confidence: Option<f64>,
+    pub status: Status,
+    /// Unix time in seconds.
+    pub created_at: i64,
+}
+
+/// One file change. `src_path` is empty when the change created `dst_path`.
+@derive(std.Eq, std.Show)
+pub struct FileOp { pub op_type: str, pub src_path: str, pub dst_path: str }
+
+@derive(std.Eq, std.Show)
+pub struct UndoEntry { pub id: i64, pub item_id: i64, pub op: FileOp, pub executed_at: i64 }
+
+pub shareable service Db {
+    /// Queues a prepared item as `Pending`, routed to `Review`, and returns its id.
+    fn insert_item(item: NewItem) -> i64 fails { AppError };
+    fn get_item(id: i64) -> Item fails { AppError };
+    /// Every item, newest first.
+    fn list_items() -> Vec<Item> fails { AppError };
+    fn skip_item(id: i64) fails { AppError };
+    /// Atomically marks a pending item approved and logs how to undo `op`; returns the log id.
+    /// Runs before the file change, so a crash can never leave a change without its undo record.
+    fn begin_approval(id: i64, op: FileOp) -> i64 fails { AppError };
+    /// Takes back `begin_approval` after the file change failed.
+    fn cancel_approval(id: i64, undo_id: i64) fails { AppError };
+    fn undo_entries(item_id: i64) -> Vec<UndoEntry> fails { AppError };
+}
+
+priv const SCHEMA: str = """
+CREATE TABLE IF NOT EXISTS items (
+  id INTEGER PRIMARY KEY,
+  source TEXT NOT NULL CHECK (source IN ('pulse','capture')),
+  raw_input TEXT NOT NULL,
+  doc_extract TEXT,
+  draft_title TEXT NOT NULL,
+  draft_body TEXT NOT NULL,
+  action_type TEXT NOT NULL CHECK (action_type IN ('save_draft','move_file')),
+  action_payload TEXT NOT NULL,
+  prism_route TEXT NOT NULL DEFAULT 'review' CHECK (prism_route IN ('auto','review','snooze')),
+  prism_confidence REAL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','auto_done','undone','skipped')),
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS undo_log (
+  id INTEGER PRIMARY KEY,
+  item_id INTEGER NOT NULL REFERENCES items(id),
+  op_type TEXT NOT NULL,
+  src_path TEXT NOT NULL,
+  dst_path TEXT NOT NULL,
+  executed_at INTEGER NOT NULL
+);
+"""
+
+priv const ITEM_COLUMNS: str = "id, source, raw_input, doc_extract, draft_title, draft_body, action_type, action_payload, prism_route, prism_confidence, status, created_at"
+
+@derive(std.Json)
+priv struct MovePayload { src: str, dst: str }
+
+/// SQLite file at `path`.
+/// shortcut: opens the file for every call, fine for a CLI; hold one connection once the window polls it.
+pub layer DbLive(path: str): Db needs { std.sys.Fs, std.sys.Clock } {
+    fn insert_item(item: NewItem) -> i64 fails { AppError } { insert_item_at(path, item)? }
+    fn get_item(id: i64) -> Item fails { AppError } { get_item_at(path, id)? }
+    fn list_items() -> Vec<Item> fails { AppError } { list_items_at(path)? }
+    fn skip_item(id: i64) fails { AppError } { skip_item_at(path, id)? }
+    fn begin_approval(id: i64, op: FileOp) -> i64 fails { AppError } { begin_approval_at(path, id, op)? }
+    fn cancel_approval(id: i64, undo_id: i64) fails { AppError } { cancel_approval_at(path, id, undo_id)? }
+    fn undo_entries(item_id: i64) -> Vec<UndoEntry> fails { AppError } { undo_entries_at(path, item_id)? }
+}
+
+priv fn sql_error(e: bsqlite.Error) -> AppError { AppError.Sql { detail: bsqlite.error_text(e) } }
+
+priv fn unix_seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+priv fn open_db(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    errdefer bsqlite.Database.close(move db)
+    let _ = db.exec(SCHEMA)?
+    db
+}
+
+priv fn insert_item_at(path: str, item: NewItem) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { AppError } {
+    let (kind, payload) = encode_action(item.action)
+    let params: Vec<bsqlite.OwnedVal> = [
+        bsqlite.OwnedVal.text(source_text(item.source)),
+        bsqlite.OwnedVal.text(item.raw_input),
+        bsqlite.OwnedVal.text(item.draft_title),
+        bsqlite.OwnedVal.text(item.draft_body),
+        bsqlite.OwnedVal.text(kind),
+        bsqlite.OwnedVal.text(payload),
+        bsqlite.OwnedVal.Int(unix_seconds()),
+    ]
+    try {
+        let db = open_db(path)?
+        defer bsqlite.Database.close(move db)
+        let _ = db.exec_params("INSERT INTO items (source, raw_input, draft_title, draft_body, action_type, action_payload, created_at) VALUES (?,?,?,?,?,?,?)", params)?
+        db.last_insert_rowid()
+    } catch { e => fail sql_error(e) }
+}
+
+priv fn query_at(path: str, sql: str, params: [bsqlite.OwnedVal]) -> bsqlite.RowSet needs { std.sys.Fs } fails { AppError } {
+    try {
+        let db = open_db(path)?
+        defer bsqlite.Database.close(move db)
+        db.query_params(sql, params)?
+    } catch { e => fail sql_error(e) }
+}
+
+priv fn get_item_at(path: str, id: i64) -> Item needs { std.sys.Fs } fails { AppError } {
+    let rows = query_at(path, "SELECT $ITEM_COLUMNS FROM items WHERE id = ?", [.Int(id)])?
+    if rows.is_empty() { fail AppError.NotFound { id } }
+    decode_item(rows, 0)?
+}
+
+priv fn list_items_at(path: str) -> Vec<Item> needs { std.sys.Fs } fails { AppError } {
+    let rows = query_at(path, "SELECT $ITEM_COLUMNS FROM items ORDER BY id DESC", [])?
+    let items: Vec<Item> = []
+    for i in 0..rows.len() { items.push(decode_item(rows, i)?) }
+    items
+}
+
+priv fn undo_entries_at(path: str, item_id: i64) -> Vec<UndoEntry> needs { std.sys.Fs } fails { AppError } {
+    let rows = query_at(path, "SELECT id, item_id, op_type, src_path, dst_path, executed_at FROM undo_log WHERE item_id = ? ORDER BY id", [.Int(item_id)])?
+    let entries: Vec<UndoEntry> = []
+    for i in 0..rows.len() {
+        entries.push(UndoEntry {
+            id: int_cell(rows, i, 0)?,
+            item_id: int_cell(rows, i, 1)?,
+            op: FileOp { op_type: text_cell(rows, i, 2)?, src_path: text_cell(rows, i, 3)?, dst_path: text_cell(rows, i, 4)? },
+            executed_at: int_cell(rows, i, 5)?,
+        })
+    }
+    entries
+}
+
+/// Says why an update guarded by `status = 'pending'` matched no row.
+priv fn refuse_transition(path: str, id: i64) needs { std.sys.Fs } fails { AppError } {
+    let item = get_item_at(path, id)?
+    fail AppError.NotPending { id, status: item.status }
+}
+
+priv fn skip_item_at(path: str, id: i64) needs { std.sys.Fs } fails { AppError } {
+    let changed = try {
+        let db = open_db(path)?
+        defer bsqlite.Database.close(move db)
+        db.exec_params("UPDATE items SET status = 'skipped' WHERE id = ? AND status = 'pending'", [.Int(id)])?
+    } catch { e => fail sql_error(e) }
+    if changed == 0 { refuse_transition(path, id)? }
+}
+
+priv fn begin_approval_at(path: str, id: i64, op: FileOp) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { AppError } {
+    let params: Vec<bsqlite.OwnedVal> = [
+        bsqlite.OwnedVal.Int(id),
+        bsqlite.OwnedVal.text(op.op_type),
+        bsqlite.OwnedVal.text(op.src_path),
+        bsqlite.OwnedVal.text(op.dst_path),
+        bsqlite.OwnedVal.Int(unix_seconds()),
+    ]
+    let undo_id: Option<i64> = try {
+        let db = open_db(path)?
+        defer bsqlite.Database.close(move db)
+        db.transaction_immediate { mut tx =>
+            let changed = tx.exec_params("UPDATE items SET status = 'approved' WHERE id = ? AND status = 'pending'", [.Int(id)])?
+            if changed == 0 {
+                .None
+            } else {
+                let _ = tx.exec_params("INSERT INTO undo_log (item_id, op_type, src_path, dst_path, executed_at) VALUES (?,?,?,?,?)", params)?
+                .Some(tx.last_insert_rowid())
+            }
+        }?
+    } catch { e => fail sql_error(e) }
+    if undo_id is .Some(n) { return n }
+    refuse_transition(path, id)?
+    0
+}
+
+priv fn cancel_approval_at(path: str, id: i64, undo_id: i64) needs { std.sys.Fs } fails { AppError } {
+    try {
+        let db = open_db(path)?
+        defer bsqlite.Database.close(move db)
+        db.transaction_immediate { mut tx =>
+            let _ = tx.exec_params("DELETE FROM undo_log WHERE id = ? AND item_id = ?", [.Int(undo_id), .Int(id)])?
+            let _ = tx.exec_params("UPDATE items SET status = 'pending' WHERE id = ? AND status = 'approved'", [.Int(id)])?
+        }?
+    } catch { e => fail sql_error(e) }
+}
+
+priv fn cell(rows: bsqlite.RowSet, row: u64, column: u64) -> view bsqlite.OwnedVal from { rows } fails { AppError } {
+    let .Some(v) = rows.cell(row, column) else { fail bad_cell(column) }
+    v
+}
+
+priv fn bad_cell(column: u64) -> AppError { AppError.BadRow { detail: "column $column" } }
+
+priv fn int_cell(rows: bsqlite.RowSet, row: u64, column: u64) -> i64 fails { AppError } {
+    let .Some(n) = cell(rows, row, column)?.as_i64() else { fail bad_cell(column) }
+    n
+}
+
+priv fn text_cell(rows: bsqlite.RowSet, row: u64, column: u64) -> str fails { AppError } {
+    let .Some(s) = cell(rows, row, column)?.as_str() else { fail bad_cell(column) }
+    s
+}
+
+priv fn decode_item(rows: bsqlite.RowSet, row: u64) -> Item fails { AppError } {
+    let extract = cell(rows, row, 3)?
+    let confidence = cell(rows, row, 9)?
+    Item {
+        id: int_cell(rows, row, 0)?,
+        source: parse_source(text_cell(rows, row, 1)?)?,
+        raw_input: text_cell(rows, row, 2)?,
+        doc_extract: if extract.is_null() { .None } else { .Some(text_cell(rows, row, 3)?) },
+        draft_title: text_cell(rows, row, 4)?,
+        draft_body: text_cell(rows, row, 5)?,
+        action: decode_action(text_cell(rows, row, 6)?, text_cell(rows, row, 7)?)?,
+        prism_route: parse_route(text_cell(rows, row, 8)?)?,
+        prism_confidence: confidence.as_f64(),
+        status: parse_status(text_cell(rows, row, 10)?)?,
+        created_at: int_cell(rows, row, 11)?,
+    }
+}
+
+priv fn encode_action(action: Action) -> (str, str) {
+    match action {
+        .SaveDraft => ("save_draft", "{}")
+        .MoveFile { src, dst } => ("move_file", std.json.encode(MovePayload { src: src.clone(), dst: dst.clone() }))
+    }
+}
+
+priv fn decode_action(kind: str, payload: str) -> Action fails { AppError } {
+    match kind {
+        "save_draft" => Action.SaveDraft
+        "move_file" => {
+            let p = std.json.decode<MovePayload>(payload) catch { _ => fail AppError.BadRow { detail: "action_payload" } }
+            Action.MoveFile { src: p.src.clone(), dst: p.dst.clone() }
+        }
+        _ => fail AppError.BadRow { detail: "action_type $kind" }
+    }
+}
+
+priv fn source_text(s: Source) -> str { match s { .Pulse => "pulse", .Capture => "capture" } }
+
+priv fn parse_source(text: str) -> Source fails { AppError } {
+    match text {
+        "pulse" => Source.Pulse
+        "capture" => Source.Capture
+        _ => fail AppError.BadRow { detail: "source $text" }
+    }
+}
+
+priv fn parse_route(text: str) -> Route fails { AppError } {
+    match text {
+        "auto" => Route.Auto
+        "review" => Route.Review
+        "snooze" => Route.Snooze
+        _ => fail AppError.BadRow { detail: "prism_route $text" }
+    }
+}
+
+priv fn parse_status(text: str) -> Status fails { AppError } {
+    match text {
+        "pending" => Status.Pending
+        "approved" => Status.Approved
+        "auto_done" => Status.AutoDone
+        "undone" => Status.Undone
+        "skipped" => Status.Skipped
+        _ => fail AppError.BadRow { detail: "status $text" }
+    }
+}

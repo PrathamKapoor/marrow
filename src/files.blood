@@ -1,0 +1,106 @@
+/// File access split into two capabilities, so reading never implies writing.
+namespace marrow
+
+@derive(Copy, std.Eq, std.Show)
+pub enum PathKind { File, Folder, Nothing, Other }
+
+pub shareable service FsRead {
+    /// What stands at `path`. A symbolic link is `Other`.
+    fn kind_of(path: str) -> PathKind fails { AppError };
+}
+
+/// Every file change the app can make. Neither operation overwrites anything.
+pub shareable service FsWrite {
+    fn write_new(path: str, text: str) fails { AppError };
+    fn move_new(src: str, dst: str) fails { AppError };
+}
+
+pub layer FsReadLive: FsRead needs { std.sys.Fs } {
+    fn kind_of(path: str) -> PathKind fails { AppError } { path_kind(path)? }
+}
+
+/// Creates files only under `data_dir`, and moves files only between visible folders in `home`.
+pub layer FsWriteLive(home: str, data_dir: str): FsWrite needs { std.sys.Fs } {
+    fn write_new(path: str, text: str) fails { AppError } { write_new_in(data_dir, path, text)? }
+    fn move_new(src: str, dst: str) fails { AppError } { move_new_in(home, src, dst)? }
+}
+
+/// Whether `path` is inside `root` once `.` and `..` are folded.
+pub fn is_inside(path: str, root: str) -> bool {
+    std.path.normalize(path).starts_with("${std.path.normalize(root)}/")
+}
+
+/// Whether the app may move a file from or to `path`: in `home`, but not in `Library` or anything
+/// hidden, where a new file could change how the Mac or a shell behaves.
+pub fn is_movable_path(path: str, home: str) -> bool {
+    if !is_inside(path, home) { return false }
+    // Lower-cased because macOS volumes usually ignore case.
+    let clean = std.text.ascii_lower_str(std.path.normalize(path))
+    let root = std.path.normalize(home)
+    let inner: view str = clean[root.len() + 1..clean.len()]
+    if inner == "library" || inner.starts_with("library/") { return false }
+    !inner.starts_with(".") && !inner.contains("/.")
+}
+
+priv fn io_error(path: str, e: std.sys.IoError) -> AppError {
+    match e.kind {
+        .NotFound => AppError.Missing { path: path.clone() }
+        .Exists => AppError.AlreadyExists { path: path.clone() }
+        _ => AppError.Io { path: path.clone(), detail: std.text.show(e) }
+    }
+}
+
+priv fn path_kind(path: str) -> PathKind needs { std.sys.Fs } fails { AppError } {
+    let stat = std.sys.Fs.stat(path) catch {
+        e => {
+            if e.kind is .NotFound | .NotDir { return PathKind.Nothing }
+            fail io_error(path, e)
+        }
+    }
+    match stat.kind {
+        .File => PathKind.File
+        .Dir => PathKind.Folder
+        _ => PathKind.Other
+    }
+}
+
+/// `path` with symbolic links followed, so a link can't lead a change out of its folder.
+priv fn real_path(path: str) -> str needs { std.sys.Fs } fails { AppError } {
+    std.sys.Fs.resolve(path) catch { e => fail io_error(path, e) }
+}
+
+priv fn make_parent(path: str) needs { std.sys.Fs } fails { AppError } {
+    let parent = std.path.parent(path) catch { _ => fail AppError.Refused { path: path.clone() } }
+    std.sys.Fs.make_dir_all(parent) catch { e => fail io_error(parent, e) }
+}
+
+priv fn write_new_in(data_dir: str, path: str, text: str) needs { std.sys.Fs } fails { AppError } {
+    if !is_inside(real_path(path)?, real_path(data_dir)?) { fail AppError.Refused { path: path.clone() } }
+    make_parent(path)?
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.CreateNew) catch { e => fail io_error(path, e) }
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, text) catch {
+        e => {
+            // Don't leave half a draft behind; the write error is the one worth reporting.
+            let _ = try std.sys.Fs.remove(path)
+            fail io_error(path, e)
+        }
+    }
+}
+
+priv fn move_new_in(home: str, src: str, dst: str) needs { std.sys.Fs } fails { AppError } {
+    let real_home = real_path(home)?
+    for path in [src.clone(), dst.clone()] {
+        if !is_movable_path(real_path(path)?, real_home) { fail AppError.Refused { path: path.clone() } }
+    }
+    match path_kind(src)? {
+        .File => {}
+        .Nothing => fail AppError.Missing { path: src.clone() }
+        _ => fail AppError.Refused { path: src.clone() }
+    }
+    // shortcut: another program could create `dst` between this check and the rename; use
+    // renamex_np(RENAME_EXCL) if moves ever run unattended.
+    if !(path_kind(dst)? is .Nothing) { fail AppError.AlreadyExists { path: dst.clone() } }
+    make_parent(dst)?
+    std.sys.Fs.rename(src, dst) catch { e => fail io_error(src, e) }
+}

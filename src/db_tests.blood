@@ -1,0 +1,68 @@
+/// `bsqlite` persistence over an in-memory filesystem.
+namespace marrow
+
+priv fn new_item(title: str, action: Action) -> NewItem {
+    NewItem { source: Source.Capture, raw_input: "it's a \"test\"", draft_title: title.clone(), draft_body: "line 1\nनमस्ते", action: action.clone() }
+}
+
+priv const SAVE_OP: FileOp = FileOp { op_type: "save_draft", src_path: "", dst_path: "/d/1.md" }
+
+test "items survive reopening the database file" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
+        let move_action = Action.MoveFile { src: "/h/a.pdf", dst: "/h/b.pdf" }
+        let first = provide { DbLive("/data/marrow.db") } { Db.insert_item(new_item("one", Action.SaveDraft))? }
+        let second = provide { DbLive("/data/marrow.db") } { Db.insert_item(new_item("two", move_action))? }
+        provide { DbLive("/data/marrow.db") } {
+            let got = Db.get_item(second)?
+            assert got == Item {
+                id: second,
+                source: Source.Capture,
+                raw_input: "it's a \"test\"",
+                doc_extract: .None,
+                draft_title: "two",
+                draft_body: "line 1\nनमस्ते",
+                action: move_action,
+                prism_route: Route.Review,
+                prism_confidence: .None,
+                status: Status.Pending,
+                created_at: 1_700_000_000,
+            }
+            let all = Db.list_items()?
+            assert all.len() == 2
+            assert all[0].id == second && all[1].id == first
+        }
+    }
+}
+
+test "approval marks the item and logs the undo record together" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db") } {
+            let id = Db.insert_item(new_item("one", Action.SaveDraft))?
+            let undo_id = Db.begin_approval(id, SAVE_OP)?
+            assert Db.get_item(id)?.status == Status.Approved
+            assert Db.undo_entries(id)? == [UndoEntry { id: undo_id, item_id: id, op: SAVE_OP, executed_at: 0 }]
+
+            let again: Result<i64, AppError> = try Db.begin_approval(id, SAVE_OP)
+            assert again.err() == .Some(AppError.NotPending { id, status: Status.Approved })
+            assert Db.undo_entries(id)?.len() == 1
+
+            Db.cancel_approval(id, undo_id)?
+            assert Db.get_item(id)?.status == Status.Pending
+            assert Db.undo_entries(id)?.is_empty()
+        }
+    }
+}
+
+test "a skipped or unknown item can't be approved" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db") } {
+            let id = Db.insert_item(new_item("one", Action.SaveDraft))?
+            Db.skip_item(id)?
+            let skipped: Result<i64, AppError> = try Db.begin_approval(id, SAVE_OP)
+            assert skipped.err() == .Some(AppError.NotPending { id, status: Status.Skipped })
+            let missing: Result<i64, AppError> = try Db.begin_approval(99, SAVE_OP)
+            assert missing.err() == .Some(AppError.NotFound { id: 99 })
+        }
+    }
+}
