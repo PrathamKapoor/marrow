@@ -1,0 +1,88 @@
+# marrow
+
+A minimal native macOS agent built in [Blood](https://github.com/anomalyco/blood) (`0.0.20`) for the **Sarvam Year-End Hackathon (Dec 25–30, 2026 — Resolution 05: Stop Procrastinating)**.
+
+Procrastination is an activation-energy problem, not a to-do list problem. `marrow` takes a dreaded task, does the first 80% (drafts the Markdown reply/document or plans a safe local file move), and holds it in a local review queue until you approve or skip it—logging an undo record before anything touches disk.
+
+## Architecture & Compile-Time Sandbox
+
+`marrow` uses Blood's `needs` / `provide` effect system so the compiler enforces blast-radius isolation:
+
+- **Drafter (`src/drafter.blood`)** declares only `needs { FsRead, SarvamApi, Db }`. It cannot write, move, or delete files.
+- **Executor (`src/executor.blood`)** is the only module holding `needs { FsWrite, Db }`. It runs only on explicit approval, logs an `undo_log` row atomically before changing disk, refuses overwrites, and blocks symlink escapes or writes outside allowed folders.
+- **Local Store (`src/db.blood`)** persists `items` and `undo_log` in SQLite (`bsqlite`), defaulting to `~/Library/Application Support/Marrow/marrow.db` (override with `MARROW_HOME`).
+- **Sarvam 105B Client (`src/sarvam.blood`)** calls `POST https://api.sarvam.ai/v2/chat/completions` with `"reasoning_effort": "none"`, typed `401`/`403` `Unauthorized` handling, non-streaming JSON schema planning, and streaming draft previews guarded by a strict `[DONE]` check.
+
+## Requirements
+
+- Apple Silicon Mac running macOS 15+
+- `blood` pinned at **v0.0.20**
+- A Sarvam API key exported as `SARVAM_API_KEY` (only needed for `capture`; tests run fully offline)
+
+## Usage
+
+Build the binary:
+
+```sh
+blood build
+```
+
+Run the CLI:
+
+```sh
+export SARVAM_API_KEY="your-key"
+
+# Plan and stream a draft into the review queue
+./marrow capture "write a polite follow-up to the landlord about the leaking tap"
+
+# Plan a local file move (stays queued until approved)
+./marrow capture "move ~/Downloads/receipt.pdf to ~/Documents/Bills/"
+
+# Inspect the queue
+./marrow list
+
+# Carry out or dismiss a queued item
+./marrow approve 1
+./marrow skip 2
+```
+
+Approved drafts are saved under `$MARROW_HOME/drafts/` (or `~/Library/Application Support/Marrow/drafts/`).
+
+## Testing
+
+All tests run 100% offline using Blood `provide` mocks (`MemFs`, `Clock.Fixed`, `SarvamMock`, `SarvamRejects`):
+
+```sh
+blood test
+```
+
+Verify that the compiler rejects any attempt to grant `FsWrite` or `std.sys.Fs` inside the drafter:
+
+```sh
+bash tools/check-sandbox.sh
+```
+
+## Project Layout
+
+```text
+package.blood            Manifest (entry: marrow.main; bsqlite, http, http.tls)
+src/
+  main.blood             Single entry point wiring host services per command
+  cli.blood              Command parser and streaming capture/list/approve/skip runners
+  drafter.blood          Sandboxed planner + drafter (FsRead, SarvamApi, Db only)
+  executor.blood         Approval executor with transactional undo logging (FsWrite, Db)
+  files.blood            FsRead / FsWrite capabilities and path/symlink guards
+  db.blood               bsqlite schema and typed CRUD helpers
+  sarvam.blood           Sarvam 105B non-streaming JSON + guarded SSE client
+  errors.blood           Closed AppError enum
+  *_tests.blood          Offline unit and integration tests
+tools/
+  check-sandbox.sh       Compile-failure proof for drafter capability isolation
+```
+
+## Hackathon Status
+
+- **Day 1 (Done):** Headless CLI vertical slice, `bsqlite` queue + `undo_log`, hardened Sarvam 105B client, compile-time `needs` sandbox, and offline test suite.
+- **Day 2 (Next):** Native `pkg/ui` single-window macOS interface + Sarvam Document AI extraction for dropped PDFs and screenshots.
+- **Day 3:** Passive Pulse folder watcher + Sarvam Prism (`/v2/systemone`) autonomy gate with one-click Undo for auto-handled chores.
+- **Days 4–5:** Keyboard shortcuts, Markdown rendering polish, safety-gate proof tests, and demo.
