@@ -1,0 +1,88 @@
+/// Turns a Markdown draft into lines the window can show as native text, with no raw markers.
+namespace marrow
+
+@derive(Copy, std.Eq, std.Show)
+pub enum LineKind { Heading, Body, Bullet, Code }
+
+/// One paragraph, heading or list item. `marker` is what stands left of a list item.
+@derive(std.Eq, std.Show)
+pub struct Line { pub kind: LineKind, pub marker: str, pub text: str }
+
+pub fn prose_lines(markdown: str) -> Vec<Line> {
+    let lines: Vec<Line> = []
+    // The list marker waiting for its item's first paragraph.
+    let marker = ""
+    md.parse_events(markdown, .Gfm, |batch, mut inlines| {
+        for block in batch.events {
+            match block {
+                .Item { kind, task, .. } => marker = item_marker(kind, task)
+                .Heading { text, .. } => push_line(mut lines, .Heading, "", plain(mut inlines, text.slice(batch.text)))
+                .Para { text, parent } => {
+                    let kind = if parent is .None { LineKind.Body } else { LineKind.Bullet }
+                    push_line(mut lines, kind, marker, plain(mut inlines, text.slice(batch.text)))
+                    marker = ""
+                }
+                .Code { text, .. } => push_line(mut lines, .Code, "", std.text.from_utf8_lossy(text.slice(batch.text)))
+                .Table { text, .. } => push_table(mut lines, mut inlines, text.slice(batch.text))
+                .Raw { text } => push_line(mut lines, .Body, "", std.text.from_utf8_lossy(text.slice(batch.text)))
+                _ => {}
+            }
+        }
+    })
+    lines
+}
+
+priv fn push_line(mut lines: Vec<Line>, kind: LineKind, marker: str, text: str) {
+    let shown = text.trim_end()
+    if !shown.is_empty() { lines.push(Line { kind, marker: marker.clone(), text: shown }) }
+}
+
+priv fn item_marker(kind: md.ListKind, task: md.TaskState) -> str {
+    match task {
+        .Checked => return "☑"
+        .Unchecked => return "☐"
+        .None => {}
+    }
+    match kind { .Bullet => "•", .Ordered { start } => "$start." }
+}
+
+/// Rows as lines, with the header/body rule left out.
+priv fn push_table(mut lines: Vec<Line>, mut inlines: md.Inlines, table: [u8]) {
+    let row_ix: u64 = 0
+    for row in std.text.from_utf8_lossy(table).split("\n") {
+        row_ix += 1
+        if row_ix == 2 { continue }
+        let bytes = std.bytes.of_str(row)
+        let cells: Vec<md.Span> = []
+        md.split_table_row(bytes, mut cells)
+        let shown: Vec<str> = []
+        for cell in cells { shown.push(plain(mut inlines, cell.slice(bytes))) }
+        push_line(mut lines, .Body, "", std.text.join(shown, "  ·  "))
+    }
+}
+
+priv fn plain(mut inlines: md.Inlines, source: [u8]) -> str {
+    let text = ""
+    inlines.parse(source) { part =>
+        match part {
+            .Text { text: t } => text.push(std.text.from_utf8_lossy(t))
+            .Code { text: t } => text.push(std.text.from_utf8_lossy(t))
+            .Autolink { text: t, .. } => text.push(std.text.from_utf8_lossy(t))
+            .Break { kind } => text.push(if kind is .Hard { "\n" } else { " " })
+            _ => {}
+        }
+    }
+    text
+}
+
+/// The first `max` characters, then "…" when there were more.
+pub fn clipped(text: str, max: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in text.chars() {
+        if n == max { return "${out.trim_end()}…" }
+        out.push_scalar(c)
+        n += 1
+    }
+    out
+}

@@ -1,0 +1,42 @@
+namespace marrow
+
+test "a draft loses its Markdown markers but keeps its structure" {
+    let lines = prose_lines("### Before **you** go\n\nPay `Rs. 9,450` by *10 January*,\nsee [the notice](https://x.test).\n\n1. **First**\n2. Second\n\n- [ ] open\n- [x] done\n- plain\n\n---\n\n> quoted\n")
+    assert lines == [
+        Line { kind: .Heading, marker: "", text: "Before you go" },
+        Line { kind: .Body, marker: "", text: "Pay Rs. 9,450 by 10 January, see the notice." },
+        Line { kind: .Bullet, marker: "1.", text: "First" },
+        Line { kind: .Bullet, marker: "2.", text: "Second" },
+        Line { kind: .Bullet, marker: "☐", text: "open" },
+        Line { kind: .Bullet, marker: "☑", text: "done" },
+        Line { kind: .Bullet, marker: "•", text: "plain" },
+        Line { kind: .Body, marker: "", text: "quoted" },
+    ]
+}
+
+test "tables, code and stray markers stay readable" {
+    let lines = prose_lines("| Due | **Amount** |\n|---|---|\n| 10 Jan | Rs. 620 |\n\n```sh\nls **\n```\n\n2 * 3 = 6\n")
+    assert lines[0].text == "Due  ·  Amount" && lines[1].text == "10 Jan  ·  Rs. 620"
+    assert lines[2] == Line { kind: .Code, marker: "", text: "ls **" }
+    assert lines[3].text == "2 * 3 = 6" && lines.len() == 4
+}
+
+test "empty and one-word drafts, and text in other scripts" {
+    assert prose_lines("").is_empty() && prose_lines("\n\n").is_empty()
+    assert prose_lines("Ok").len() == 1
+    assert prose_lines("**नमस्ते** 👋")[0].text == "नमस्ते 👋"
+}
+
+test "a long draft split over many batches keeps every line" {
+    let long = ""
+    for i in 0..2000 { long.push("$i. Item **$i** of a long list with some words after it\n") }
+    let lines = prose_lines(long)
+    assert lines.len() == 2000
+    assert lines[1999].marker == "1999." && lines[1999].text == "Item 1999 of a long list with some words after it"
+}
+
+test "clipped counts characters, not bytes" {
+    assert clipped("abc", 3) == "abc" && clipped("abcd", 3) == "abc…"
+    assert clipped("नमस्ते", 2) == "नम…" && clipped("", 5) == ""
+    assert clipped("ab cd", 3) == "ab…"
+}

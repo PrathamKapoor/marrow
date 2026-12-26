@@ -2,7 +2,7 @@
 namespace marrow
 
 priv fn queued(title: str, action: Action) -> i64 needs { Db } fails { AppError } {
-    Db.insert_item(NewItem { source: Source.Capture, raw_input: "x", doc_extract: .None, draft_title: title.clone(), draft_body: "Body", action: action.clone() })?
+    Db.insert_item(NewItem { source: Source.Capture, raw_input: "x", doc_extract: .None, source_path: .None, draft_title: title.clone(), draft_body: "Body", action: action.clone() })?
 }
 
 test "approving a draft writes one Markdown file and logs it, once" {

@@ -1,0 +1,353 @@
+/// The window's behaviour and layout, run without a window. Data is the worst a real person would have.
+namespace marrow
+
+priv const LONG_PATH: str = "/Users/me/Documents/Neelgiri Heights Residents Association/2026-27/Circulars and notices/Signed copies/NHRA_Circular_Lift_Replacement_AGBM_and_Quarterly_Charges_FINAL_v12_signed_scan(2).pdf"
+
+priv fn settings(has_key: bool) -> Settings {
+    Settings { home: HOME.clone(), data_dir: "/data", working_dir: "/work", has_key }
+}
+
+priv fn item(id: i64, title: str, body: str, file: Option<str>, action: Action) -> Item {
+    Item { id, source: .Capture, raw_input: "x", doc_extract: .None, source_path: file.clone(), draft_title: title.clone(), draft_body: body.clone(), action: action.clone(), prism_route: .Review, prism_confidence: .None, status: .Pending, created_at: 0 }
+}
+
+priv fn queue(title: str, action: Action) -> i64 needs { Db } fails { AppError } {
+    Db.insert_item(NewItem { source: .Capture, raw_input: "x", doc_extract: .None, source_path: .None, draft_title: title.clone(), draft_body: "Body", action: action.clone() })?
+}
+
+/// Sends one message through `update` with channels nobody else uses.
+priv fn send(mut s: State, move msg: Msg) needs { FsWrite, Db, std.sys.Clock } {
+    let jobs = std.sync.Channel.new<Job>(1)
+    let events = std.sync.Channel.new<JobEvent>(1)
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, move msg, mut cmds, jobs, events)
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move events)
+}
+
+test "approve acts on one card, then stays off until unlocked" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data") } {
+            for title in ["one", "two", "three"] { let _ = queue(title, .SaveDraft)? }
+            let s = open_state(settings(true))
+            assert s.loaded && s.cards.len() == 3 && s.selected is .None
+            send(mut s, .Step { down: true })
+            assert s.selected == .Some(3)
+            send(mut s, .Step { down: true })
+            assert s.selected == .Some(2)
+            send(mut s, .Approve { id: 2 })
+            assert std.sys.Fs.exists("/data/drafts/2-two.md")?
+            // The card below moves into its place.
+            assert s.selected == .Some(1) && s.notice == .Some("Approved → drafts/2-two.md")
+            // A held key or a double click.
+            send(mut s, .Approve { id: 1 })
+            send(mut s, .Skip { id: 1 })
+            assert Db.get_item(1)?.status == Status.Pending
+            // The timer from the first press is out of date by now.
+            send(mut s, .Unlock { turn: 1 })
+            assert s.locked
+            send(mut s, .Unlock { turn: 3 })
+            send(mut s, .Skip { id: 1 })
+            assert Db.get_item(1)?.status == Status.Skipped && s.selected == .Some(3)
+            // Both decisions are in the audit, with where they wrote or would have.
+            assert s.entries.len() == 2
+            for entry in s.entries {
+                if entry.id == 2 { assert entry.wrote && entry.verb == "Wrote" && entry.target == "→ drafts/2-two.md" }
+                else { assert !entry.wrote && entry.verb == "Skipped" && entry.target == "→ drafts/1-one.md" }
+            }
+            send(mut s, .ShowRail(.Activity))
+            send(mut s, .Step { down: true })
+            assert s.rail is .Queue
+        }
+    }
+}
+
+test "a refused approval keeps the card and says why" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data") } {
+            let id = queue("Move it", .MoveFile { src: "/Users/me/gone.pdf", dst: "/Users/me/Bills/gone.pdf" })?
+            let s = open_state(settings(true))
+            assert s.cards[0].action == "Move file" && s.cards[0].target == "~/gone.pdf → ~/Bills/gone.pdf"
+            send(mut s, .Approve { id })
+            assert s.cards.len() == 1 && s.notice is .None
+            assert s.problem is .Some(p) && p.contains("gone.pdf")
+        }
+    }
+}
+
+test "a finished capture leaves the selection alone, and a failed one gives the text back" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data") } {
+            let _ = queue("old", .SaveDraft)?
+            let s = open_state(settings(true))
+            send(mut s, .Select { id: 1 })
+            send(mut s, .TypedPrompt("remind me"))
+            send(mut s, .TypedFile("'a b.pdf'"))
+            send(mut s, .Submit)
+            assert s.is_busy() && s.stage is .Reading && s.reading == "Reading PDF" && s.prompt.is_empty() && s.file.is_empty()
+            apply_event(mut s, .Failed { problem: error_line(AppError.Unauthorized { status: 401 }) })
+            assert !s.is_busy() && s.prompt == "remind me" && s.file == "'a b.pdf'" && !s.file_open
+            assert s.problem == .Some("Unauthorized (401). Check SARVAM_API_KEY.")
+
+            send(mut s, .Submit)
+            assert s.problem is .None
+            send(mut s, .TypedPrompt("next thing"))
+            let id = queue("new", .SaveDraft)?
+            apply_event(mut s, .Queued { id })
+            assert s.stage is .Ready && s.cards.len() == 2 && s.selected == .Some(1) && s.prompt == "next thing"
+        }
+    }
+}
+
+test "captures that can't start say so or do nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data") } {
+            let s = open_state(settings(false))
+            send(mut s, .TypedPrompt("   "))
+            send(mut s, .Submit)
+            assert s.problem is .None && !s.is_busy()
+            send(mut s, .TypedPrompt("x"))
+            send(mut s, .Submit)
+            assert s.problem is .Some(p) && p.contains("SARVAM_API_KEY") && s.prompt == "x" && !s.is_busy()
+        }
+    }
+}
+
+test "a store that can't be read is not shown as an empty queue" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/data")?
+        std.sys.write_text("/data/marrow.db", "this is not a database, it is a text file long enough to have a header")?
+        provide { DbLive("/data/marrow.db") } {
+            let s = open_state(settings(true))
+            assert !s.loaded && s.problem is .Some(_)
+        }
+    }
+}
+
+test "the worker reads, drafts and queues, and outlives a failed job" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all(HOME)?
+        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), SarvamMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()), DocAiMock("") } {
+            let jobs = std.sync.Channel.new<Job>(1)
+            let events = std.sync.Channel.new<JobEvent>(8)
+            let seen: Vec<str> = []
+            scope {
+                let worker = fork { serve(jobs, events, HOME) }
+                for file in [Option<str>.Some("/Users/me/gone.pdf"), .None] {
+                    let _ = jobs.try_send(Job { prompt: "tell the landlord", file: file.clone() })
+                    loop {
+                        let event = events.recv() catch { std.sync.ChannelClosed {} => break }
+                        match event {
+                            .Reading => seen.push("reading")
+                            .Drafting => seen.push("drafting")
+                            .Queued { id } => { seen.push("queued $id"); break }
+                            .Failed { problem } => { seen.push(problem); break }
+                        }
+                    }
+                }
+                jobs.close()
+                std.tasks.Task.join_ok(move worker)
+            }
+            std.sync.Channel.release(move jobs)
+            std.sync.Channel.release(move events)
+            assert seen == ["reading", "File not found: /Users/me/gone.pdf", "drafting", "queued 1"]
+        }
+    }
+}
+
+test "paths, targets and ages read the way a person writes them" {
+    assert file_path("  ", "/work") is .None && file_path("''", "/work") is .None
+    assert file_path(" '/a b/c.pdf' ", "/work") == .Some("/a b/c.pdf")
+    assert file_path("~/c.pdf", "/work") == .Some("~/c.pdf") && file_path("c.pdf", "/work") == .Some("/work/c.pdf")
+    assert card_of(item(12, "Circular", "x", .None, .SaveDraft), HOME).target == "→ drafts/12-circular.md"
+    assert card_of(item(1, "t", "x", .None, .MoveFile { src: "/Users/me/a.pdf", dst: "/Users/me/Bills/b.pdf" }), HOME).target == "~/a.pdf → ~/Bills/b.pdf"
+    let moved = FileOp { op_type: "move_file", src_path: "/Users/me/a.pdf", dst_path: "/Users/me/Bills/b.pdf" }
+    assert entry_of(Activity { item: item(1, "t", "x", .None, .SaveDraft), op: .Some(moved), decided_at: .None }, settings(true)).target == "~/a.pdf → ~/Bills/b.pdf"
+    assert age(100, 90) == "just now" && age(0, 59) == "just now" && age(0, 60) == "1m ago"
+    assert age(0, 7200) == "2h ago" && age(0, 90_000) == "1d ago"
+}
+
+test "a shortened name keeps its end, and short text is left alone" {
+    assert elided("circular_final_v12.pdf", 22, 12, 7) == "circu…v12.pdf"
+    assert elided("नमस्ते", 6, 3, 0) == "नमस…"
+    assert elided("a.pdf", 5, 9, 4) == "a.pdf"
+}
+
+// --- Layout ---
+
+priv fn worst_state() -> State {
+    let body = "### Circular\n\n"
+    for i in 0..60 { body.push("$i. **$i January 2027**: Pay the quarterly maintenance of Rs. 9,450 and the water tanker adjustment of Rs. 620 at the office, by bank transfer or by cheque, and write the flat number in the payment note\n") }
+    let s = State { settings: settings(true), loaded: true, stage: .Drafting, now: 90_000 }
+    s.problem = .Some(error_line(AppError.Missing { path: LONG_PATH }))
+    s.reading = "Reading PDF"
+    s.file = LONG_PATH
+    s.prompt = "Make a checklist from this circular for our flat, and tell me which of the payments can wait until after the meeting on the 17th"
+    s.cards = [
+        card_of(item(3, "[document only partly read] Checklist of every payment, form and meeting in the Neelgiri Heights Residents' Association circular of 26 December 2026 for flat B-404", body, .Some(LONG_PATH), .SaveDraft), HOME),
+        card_of(item(2, "Move", "Move `a` to `b`.", .Some(LONG_PATH), .MoveFile { src: LONG_PATH, dst: "/Users/me/Bills/x.pdf" }), HOME),
+        card_of(item(1, "Jo", "Ok", .None, .SaveDraft), HOME),
+    ]
+    s.cards[0].extract = s.cards[0].lines.clone()
+    s.entries = [
+        entry_of(Activity { item: item(5, s.cards[0].title, "x", .Some(LONG_PATH), .MoveFile { src: LONG_PATH, dst: LONG_PATH }), op: .Some(FileOp { op_type: "move_file", src_path: LONG_PATH, dst_path: LONG_PATH }), decided_at: .Some(4) }, s.settings),
+        entry_of(Activity { item: item(4, "Jo", "x", .None, .SaveDraft), op: .None, decided_at: .None }, s.settings),
+    ]
+    s.selected = .Some(3)
+    s
+}
+
+/// The first layout problem at this size, or "".
+priv fn layout_problem(s: State, w: f32, h: f32) -> str {
+    let scene = ui.Scene.open<Msg>(64, w, h)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    for f in ui.lint_layout(scene, ui.LayoutLintConfig {}) { return "${f.rule.slug()}: ${f.detail}" }
+    ""
+}
+
+test "nothing overflows or overlaps at any window size, with the worst data or none" {
+    let audit = worst_state()
+    audit.rail = .Activity
+    audit.file_open = true
+    audit.selected = .Some(2)
+    for size in [(WINDOW_MIN_W, WINDOW_MIN_H), (WINDOW_W, WINDOW_H), (1800.0, 1100.0)] {
+        assert layout_problem(worst_state(), size.0, size.1) == ""
+        assert layout_problem(audit, size.0, size.1) == ""
+        assert layout_problem(State { settings: settings(true), loaded: true }, size.0, size.1) == ""
+        assert layout_problem(State { settings: settings(true), problem: .Some("The queue can't be read") }, size.0, size.1) == ""
+    }
+}
+
+priv fn root() -> ui.Id { ui.Id.root().child("root") }
+
+/// Enough rows to scroll the rail, and the long draft open beside it.
+priv fn crowded_state() -> State {
+    let s = worst_state()
+    for i in 10i64..40i64 { s.cards.push(card_of(item(i, "Item $i", "Ok", .None, .SaveDraft), HOME)) }
+    s
+}
+
+test "the rail and the draft scroll on their own, and the header and dock never move" {
+    let s = crowded_state()
+    let scene = ui.Scene.open<Msg>(256, WINDOW_W, WINDOW_H)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let pane = root().child("panes").child("pane")
+    let queue = root().child("panes").child("rail").child("queue")
+    let page = pane.child("draft3")
+    let .Some(header) = scene.rect_of(pane.child("header")) else { assert false; return }
+    let .Some(dock) = scene.rect_of(pane.child("dock")) else { assert false; return }
+    let .Some(strip) = scene.rect_of(root().child("status")) else { assert false; return }
+    assert dock.y + dock.h <= strip.y && strip.y + strip.h <= WINDOW_H + 0.5
+
+    scene.input_with(mut s, .Wheel { x: 100.0, y: 400.0, dy: 200.0 }, draw, |mut _s: State, move _m: Msg, move c: ui.Cmds<Msg>| { move c })
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let rail_at = scene.scroll_of(queue)
+    assert rail_at > 0.0 && scene.scroll_of(page) == 0.0
+
+    // Far past the end: what is left over must not reach the rail.
+    for _ in 0..3 {
+        scene.input_with(mut s, .Wheel { x: 700.0, y: 400.0, dy: 100_000.0 }, draw, |mut _s: State, move _m: Msg, move c: ui.Cmds<Msg>| { move c })
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    }
+    assert scene.scroll_of(page) > 1000.0 && scene.scroll_of(queue) == rail_at
+    assert scene.rect_of(pane.child("header")) == .Some(header) && scene.rect_of(pane.child("dock")) == .Some(dock)
+    let .Some(end) = scene.rect_of(page.child("page")) else { assert false; return }
+    assert end.y + end.h <= dock.y + 0.5
+}
+
+/// Writes the message in `notice`: a callback here can change nothing but the state.
+priv fn note(mut s: State, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    s.notice = .Some("${s.notice ?? ""}${std.text.show(m)};")
+    move c
+}
+
+/// What `update` does with the two messages about the path, for tests that have no store.
+priv fn path_only(mut s: State, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match m {
+        .EditFile => { s.file_open = true; c.focus(file_field()) }
+        .FileFocus { on } => s.file_open = on
+        _ => {}
+    }
+    move c
+}
+
+/// Clicks at a point and returns what the window was told.
+priv fn click(mut scene: ui.Scene<Msg>, mut s: State, x: f32, y: f32) -> str {
+    s.notice = .None
+    scene.input_with(mut s, .Down { x, y }, draw, note)
+    scene.input_with(mut s, .Up { x, y }, draw, note)
+    (s.notice ?? "").clone()
+}
+
+test "a click selects the row under the pointer, before and after scrolling" {
+    let s = crowded_state()
+    let scene = ui.Scene.open<Msg>(256, WINDOW_W, WINDOW_H)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let queue = root().child("panes").child("rail").child("queue")
+    for _ in 0..3 {
+        let tried: u64 = 0
+        for card in s.cards.clone() {
+            let .Some(row) = scene.rect_of(queue.child("row").index(card.id.to_u64())) else { continue }
+            if row.y < 170.0 || row.y + row.h > WINDOW_H - 40.0 { continue }
+            tried += 1
+            s.notice = .None
+            scene.input_with(mut s, .Activate { id: queue.child("row").index(card.id.to_u64()) }, draw, note)
+            assert s.notice == .Some("${std.text.show(Msg.Select { id: card.id })};")
+            for x in [1.0f32, 60.0f32, 330.0f32] {
+                assert click(mut scene, mut s, x, row.y + 20.0) == "${std.text.show(Msg.Select { id: card.id })};"
+            }
+        }
+        assert tried > 5
+        scene.input_with(mut s, .Wheel { x: 100.0, y: 400.0, dy: 130.0 }, draw, note)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    }
+}
+
+test "a row scrolled under the tabs can't be clicked through them" {
+    let s = crowded_state()
+    let scene = ui.Scene.open<Msg>(256, WINDOW_W, WINDOW_H)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let .Some(tabs) = scene.rect_of(root().child("panes").child("rail").child("tabs_pad").child("tabs")) else { assert false; return }
+    for _ in 0..40 {
+        scene.input_with(mut s, .Wheel { x: 100.0, y: 400.0, dy: 25.0 }, draw, |mut _s: State, move _m: Msg, move c: ui.Cmds<Msg>| { move c })
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        for y in [tabs.y + tabs.h * 0.5, WINDOW_H - 10.0] {
+            assert !click(mut scene, mut s, 60.0, y).contains("Select")
+        }
+    }
+    // The same click does select a row, so the check above can fail.
+    assert click(mut scene, mut s, 60.0, 400.0).contains("Select")
+}
+
+test "a pasted path shows its file name until it is edited, and the whole path is what is kept" {
+    let s = worst_state()
+    let scene = ui.Scene.open<Msg>(256, WINDOW_W, WINDOW_H)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let bar = root().child("top").child("bar")
+    assert scene.rect_of(file_field()) is .None
+    let .Some(name) = scene.rect_of(bar.child("file_name")) else { assert false; return }
+    assert click(mut scene, mut s, name.x + 20.0, name.y + 10.0) == "${std.text.show(Msg.EditFile)};"
+    // Opening it puts the keyboard in the field, and that must not shut it again.
+    scene.input_with(mut s, .Down { x: name.x + 20.0, y: name.y + 10.0 }, draw, path_only)
+    scene.input_with(mut s, .Up { x: name.x + 20.0, y: name.y + 10.0 }, draw, path_only)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert s.file_open && scene.eph.focus == file_field()
+
+    s.file_open = true
+    let scene = ui.Scene.open<Msg>(256, WINDOW_W, WINDOW_H)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let .Some(field) = scene.rect_of(file_field()) else { assert false; return }
+    assert field == name && s.file == LONG_PATH
+    // The keyboard arriving and leaving is what opens and shuts it.
+    s.notice = .None
+    for id in [file_field(), bar.child("prompt")] {
+        scene.input_with(mut s, .Focus { id }, draw, note)
+    }
+    assert s.notice == .Some("${std.text.show(Msg.FileFocus { on: true })};${std.text.show(Msg.FileFocus { on: false })};")
+}

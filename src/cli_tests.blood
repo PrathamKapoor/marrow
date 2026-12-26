@@ -1,6 +1,7 @@
 namespace marrow
 
 test "parse_command accepts each mode" {
+    assert parse_command([]) == .Some(Command.Ui) && parse_command(["ui"]) == .Some(Command.Ui)
     assert parse_command(["capture", "  reply to the landlord "]) == .Some(Command.Capture { prompt: "reply to the landlord", file: .None })
     assert parse_command(["capture", "--file", "~/a b.pdf", " remind me "]) == .Some(Command.Capture { prompt: "remind me", file: .Some("~/a b.pdf") })
     assert parse_command(["list"]) == .Some(Command.List)
@@ -9,7 +10,7 @@ test "parse_command accepts each mode" {
 }
 
 test "parse_command refuses malformed input" {
-    assert parse_command([]) is .None
+    assert parse_command(["ui", "x"]) is .None
     assert parse_command(["capture"]) is .None
     assert parse_command(["capture", "  "]) is .None
     assert parse_command(["capture", "--file", "a.pdf"]) is .None

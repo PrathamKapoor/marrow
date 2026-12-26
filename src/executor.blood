@@ -18,7 +18,8 @@ pub fn approve(id: i64, drafts_dir: str) -> FileOp needs { FsWrite, Db } fails {
     op
 }
 
-priv fn planned_op(item: Item, drafts_dir: str) -> FileOp {
+/// The file change that approving `item` makes. The window shows its paths before asking.
+pub fn planned_op(item: Item, drafts_dir: str) -> FileOp {
     match item.action {
         .SaveDraft => FileOp { op_type: "save_draft", src_path: "", dst_path: std.path.join(drafts_dir, "${item.id}-${slug(item.draft_title)}.md") }
         .MoveFile { src, dst } => FileOp { op_type: "move_file", src_path: src.clone(), dst_path: dst.clone() }

@@ -1,0 +1,41 @@
+/// Calendar order for dated lists, on the shapes 105B really writes.
+namespace marrow
+
+test "dates are read as days, not as text, in the forms a document uses" {
+    assert date_key("28 February 2027: Pay") == 20270228
+    assert date_key("[ ] **31 January 2027**: Form") == 20270131
+    assert date_key("Open 1 February 2027 to 12 March 2027") == 20270201
+    assert date_key("22 and 23 January 2027: Pest control") == 20270122
+    assert date_key("30 Dec to 2 Jan 2028") == 20271230
+    assert date_key("5-9 May 2027") == 20270505 && date_key("5–9 May 2027") == 20270505
+    assert date_key("- 2. 10 January 2027") == 20270110
+    assert date_key("By January 3rd, 2027") == 20270103
+    assert date_key("5:00 pm on 8 January 2027") == 20270108
+    for undated in ["Rs. 2,000 in cash", "You may pay 20 now", "Monday", "", "दिनांक", "10 January"] { assert date_key(undated) == NO_DATE }
+}
+
+test "a dated list is sorted, numbers stay in order and undated items go last" {
+    let messy = "From the notice.\n\n1. 28 February 2027: b\n2. Label the bag\n3. 31 January 2027: a\n   - bring a pen\n4. 1 February 2027 to 12 March 2027: lift\n\n## Also note\n- 10 March 2027: y\n- 9 March 2027: x"
+    assert sort_dated_lists(messy) == "From the notice.\n\n1. 31 January 2027: a\n   - bring a pen\n2. 1 February 2027 to 12 March 2027: lift\n3. 28 February 2027: b\n4. Label the bag\n\n## Also note\n- 9 March 2027: x\n- 10 March 2027: y"
+    assert sort_dated_lists("- 9 May 2027\n\n- 2 May 2027\n") == "- 2 May 2027\n\n- 9 May 2027\n"
+    assert sort_dated_lists("- Cash\n- Fee\n- 9 May 2027: b\n- Desk\n- 2 May 2027: a") == "- 2 May 2027: a\n- 9 May 2027: b\n- Cash\n- Fee\n- Desk"
+}
+
+test "same-day items keep their order, and text that is not a dated list is unchanged" {
+    for same in [
+        "", "\n", "Dear Ma'am,\n\nI was away from 9 May 2027 to 2 May 2027.",
+        "1. Boil water\n2. Add tea\n3. Serve before 1 May 2027",
+        "- 5 May 2027: first\n- 5 May 2027: second",
+        "```\n- 9 May 2027\n- 2 May 2027\n```",
+    ] { assert sort_dated_lists(same) == same }
+}
+
+test "dates the draft lost come back from the document, once and in order" {
+    let document = "Date: 26 December 2026\n\nPay Rs. 620 by 10 January\n2027. Forms are due by 31 January 2027. Work runs from 1 February 2027 to 12 March 2027.\n\n<table><tr><td>Levy</td><td>Rs. 7,500</td><td>28 February 2027</td></tr></table>"
+    let draft = "From the notice of 26 December 2026.\n\n1. 31 January 2027: Return the form.\n2. 10 January 2027: Pay Rs. 620."
+    assert check_dates(draft, document) == "From the notice of 26 December 2026.\n\n1. 10 January 2027: Pay Rs. 620.\n2. 31 January 2027: Return the form.\n\n## Also in the document\n- Work runs from 1 February 2027 to 12 March 2027.\n- Levy  Rs. 7,500  28 February 2027"
+    let whole = "1. 1 February 2027 to 12 March 2027: Work\n2. 28 February 2027: Levy\n- 26 December 2026, 10 January 2027, 31 January 2027"
+    assert !check_dates(whole, document).contains("Also in the document")
+    let letter = "Dear Secretary,\n\nI will attend on 17 January 2027."
+    assert check_dates(letter, document) == letter
+}

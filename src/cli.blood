@@ -1,10 +1,11 @@
 /// Command-line parsing, kept apart from `main` so it can be tested without a host.
 namespace marrow
 
-pub const USAGE: str = "usage: marrow capture [--file <path>] \"<prompt>\" | list | approve <id> | skip <id>"
+pub const USAGE: str = "usage: marrow [ui] | capture [--file <path>] \"<prompt>\" | list | approve <id> | skip <id>"
 
 @derive(std.Eq, std.Show)
 pub enum Command {
+    Ui,
     Capture { prompt: str, file: Option<str> },
     List,
     Approve { id: i64 },
@@ -13,6 +14,7 @@ pub enum Command {
 
 /// `None` means the arguments don't form a command, so the caller prints `USAGE`.
 pub fn parse_command(args: [str]) -> Option<Command> {
+    if args.is_empty() || (args.len() == 1 && args[0] == "ui") { return .Some(Command.Ui) }
     if args.len() == 1 && args[0] == "list" { return .Some(Command.List) }
     if args.len() == 4 && args[0] == "capture" && args[1] == "--file" && !args[2].is_empty() {
         return capture_command(args[3], .Some(args[2].clone()))

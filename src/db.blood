@@ -21,6 +21,8 @@ pub struct NewItem {
     pub source: Source,
     pub raw_input: str,
     pub doc_extract: Option<str>,
+    /// Absolute path of the attached file, if there was one.
+    pub source_path: Option<str>,
     pub draft_title: str,
     pub draft_body: str,
     pub action: Action,
@@ -32,6 +34,7 @@ pub struct Item {
     pub source: Source,
     pub raw_input: str,
     pub doc_extract: Option<str>,
+    pub source_path: Option<str>,
     pub draft_title: str,
     pub draft_body: str,
     pub action: Action,
@@ -49,12 +52,23 @@ pub struct FileOp { pub op_type: str, pub src_path: str, pub dst_path: str }
 @derive(std.Eq, std.Show)
 pub struct UndoEntry { pub id: i64, pub item_id: i64, pub op: FileOp, pub executed_at: i64 }
 
+/// An item that was decided, with the file change if there was one.
+@derive(std.Eq, std.Show)
+pub struct Activity {
+    pub item: Item,
+    pub op: Option<FileOp>,
+    /// `None` for items skipped before Marrow kept the time.
+    pub decided_at: Option<i64>,
+}
+
 pub shareable service Db {
     /// Queues a prepared item as `Pending`, routed to `Review`, and returns its id.
     fn insert_item(item: NewItem) -> i64 fails { AppError };
     fn get_item(id: i64) -> Item fails { AppError };
     /// Every item, newest first.
     fn list_items() -> Vec<Item> fails { AppError };
+    /// Everything approved or skipped, latest decision first.
+    fn list_activity() -> Vec<Activity> fails { AppError };
     fn skip_item(id: i64) fails { AppError };
     /// Atomically marks a pending item approved and logs how to undo `op`; returns the log id.
     /// Runs before the file change, so a crash can never leave a change without its undo record.
@@ -77,7 +91,9 @@ CREATE TABLE IF NOT EXISTS items (
   prism_route TEXT NOT NULL DEFAULT 'review' CHECK (prism_route IN ('auto','review','snooze')),
   prism_confidence REAL,
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','auto_done','undone','skipped')),
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  source_path TEXT,
+  decided_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS undo_log (
   id INTEGER PRIMARY KEY,
@@ -89,7 +105,13 @@ CREATE TABLE IF NOT EXISTS undo_log (
 );
 """
 
-priv const ITEM_COLUMNS: str = "id, source, raw_input, doc_extract, draft_title, draft_body, action_type, action_payload, prism_route, prism_confidence, status, created_at"
+/// Where `decided_at` stands when it is asked for after `ITEM_COLUMNS`.
+priv const DECIDED_AT: u64 = 13
+priv const ITEM_COLUMNS: str = "id, source, raw_input, doc_extract, draft_title, draft_body, action_type, action_payload, prism_route, prism_confidence, status, created_at, source_path"
+
+/// Another process or the window's worker holds the lock for milliseconds. Failing at once would
+/// throw away a finished draft.
+priv const LOCK_WAIT_SECONDS: i64 = 3
 
 @derive(std.Json)
 priv struct MovePayload { src: str, dst: str }
@@ -100,6 +122,7 @@ pub layer DbLive(path: str): Db needs { std.sys.Fs, std.sys.Clock } {
     fn insert_item(item: NewItem) -> i64 fails { AppError } { insert_item_at(path, item)? }
     fn get_item(id: i64) -> Item fails { AppError } { get_item_at(path, id)? }
     fn list_items() -> Vec<Item> fails { AppError } { list_items_at(path)? }
+    fn list_activity() -> Vec<Activity> fails { AppError } { list_activity_at(path)? }
     fn skip_item(id: i64) fails { AppError } { skip_item_at(path, id)? }
     fn begin_approval(id: i64, op: FileOp) -> i64 fails { AppError } { begin_approval_at(path, id, op)? }
     fn cancel_approval(id: i64, undo_id: i64) fails { AppError } { cancel_approval_at(path, id, undo_id)? }
@@ -113,8 +136,19 @@ priv fn unix_seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns 
 priv fn open_db(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { bsqlite.Error } {
     let db = bsqlite.Database.open_rw(path)?
     errdefer bsqlite.Database.close(move db)
+    db.set_busy_timeout(std.time.seconds(LOCK_WAIT_SECONDS))
     let _ = db.exec(SCHEMA)?
+    // Stores made before these columns existed get them on first open.
+    for column in ["source_path TEXT", "decided_at INTEGER"] {
+        if db.query("SELECT 1 FROM sqlite_master WHERE name = 'items' AND sql LIKE '%$column%'")?.is_empty() {
+            let _ = db.exec("ALTER TABLE items ADD COLUMN $column")?
+        }
+    }
     db
+}
+
+priv fn optional_text(text: Option<str>) -> bsqlite.OwnedVal {
+    match text { .Some(t) => bsqlite.OwnedVal.text(t), .None => bsqlite.OwnedVal.Null }
 }
 
 priv fn insert_item_at(path: str, item: NewItem) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { AppError } {
@@ -122,17 +156,18 @@ priv fn insert_item_at(path: str, item: NewItem) -> i64 needs { std.sys.Fs, std.
     let params: Vec<bsqlite.OwnedVal> = [
         bsqlite.OwnedVal.text(source_text(item.source)),
         bsqlite.OwnedVal.text(item.raw_input),
-        match item.doc_extract { .Some(text) => bsqlite.OwnedVal.text(text), .None => bsqlite.OwnedVal.Null },
+        optional_text(item.doc_extract),
         bsqlite.OwnedVal.text(item.draft_title),
         bsqlite.OwnedVal.text(item.draft_body),
         bsqlite.OwnedVal.text(kind),
         bsqlite.OwnedVal.text(payload),
         bsqlite.OwnedVal.Int(unix_seconds()),
+        optional_text(item.source_path),
     ]
     try {
         let db = open_db(path)?
         defer bsqlite.Database.close(move db)
-        let _ = db.exec_params("INSERT INTO items (source, raw_input, doc_extract, draft_title, draft_body, action_type, action_payload, created_at) VALUES (?,?,?,?,?,?,?,?)", params)?
+        let _ = db.exec_params("INSERT INTO items (source, raw_input, doc_extract, draft_title, draft_body, action_type, action_payload, created_at, source_path) VALUES (?,?,?,?,?,?,?,?,?)", params)?
         db.last_insert_rowid()
     } catch { e => fail sql_error(e) }
 }
@@ -158,8 +193,13 @@ priv fn list_items_at(path: str) -> Vec<Item> needs { std.sys.Fs } fails { AppEr
     items
 }
 
+priv const UNDO_COLUMNS: str = "id, item_id, op_type, src_path, dst_path, executed_at"
+
 priv fn undo_entries_at(path: str, item_id: i64) -> Vec<UndoEntry> needs { std.sys.Fs } fails { AppError } {
-    let rows = query_at(path, "SELECT id, item_id, op_type, src_path, dst_path, executed_at FROM undo_log WHERE item_id = ? ORDER BY id", [.Int(item_id)])?
+    decode_undo(query_at(path, "SELECT $UNDO_COLUMNS FROM undo_log WHERE item_id = ? ORDER BY id", [.Int(item_id)])?)?
+}
+
+priv fn decode_undo(rows: bsqlite.RowSet) -> Vec<UndoEntry> fails { AppError } {
     let entries: Vec<UndoEntry> = []
     for i in 0..rows.len() {
         entries.push(UndoEntry {
@@ -172,17 +212,33 @@ priv fn undo_entries_at(path: str, item_id: i64) -> Vec<UndoEntry> needs { std.s
     entries
 }
 
+/// shortcut: compares every item with every log row, fine for thousands; join in SQL past that.
+priv fn list_activity_at(path: str) -> Vec<Activity> needs { std.sys.Fs } fails { AppError } {
+    let log = decode_undo(query_at(path, "SELECT $UNDO_COLUMNS FROM undo_log ORDER BY id", [])?)?
+    let rows = query_at(path, "SELECT $ITEM_COLUMNS, decided_at FROM items WHERE status <> 'pending' ORDER BY id DESC", [])?
+    let done: Vec<Activity> = []
+    for i in 0..rows.len() {
+        let entry = Activity { item: decode_item(rows, i)?, op: .None, decided_at: cell(rows, i, DECIDED_AT)?.as_i64() }
+        for undo in log {
+            if undo.item_id == entry.item.id { entry.op = .Some(undo.op.clone()); entry.decided_at = .Some(undo.executed_at) }
+        }
+        done.push(move entry)
+    }
+    done.sort_by { (a: Activity, b: Activity) -> Ordering => (b.decided_at ?? b.item.created_at).cmp(a.decided_at ?? a.item.created_at) }
+    done
+}
+
 /// Says why an update guarded by `status = 'pending'` matched no row.
 priv fn refuse_transition(path: str, id: i64) needs { std.sys.Fs } fails { AppError } {
     let item = get_item_at(path, id)?
     fail AppError.NotPending { id, status: item.status }
 }
 
-priv fn skip_item_at(path: str, id: i64) needs { std.sys.Fs } fails { AppError } {
+priv fn skip_item_at(path: str, id: i64) needs { std.sys.Fs, std.sys.Clock } fails { AppError } {
     let changed = try {
         let db = open_db(path)?
         defer bsqlite.Database.close(move db)
-        db.exec_params("UPDATE items SET status = 'skipped' WHERE id = ? AND status = 'pending'", [.Int(id)])?
+        db.exec_params("UPDATE items SET status = 'skipped', decided_at = ? WHERE id = ? AND status = 'pending'", [.Int(unix_seconds()), .Int(id)])?
     } catch { e => fail sql_error(e) }
     if changed == 0 { refuse_transition(path, id)? }
 }
@@ -241,14 +297,18 @@ priv fn text_cell(rows: bsqlite.RowSet, row: u64, column: u64) -> str fails { Ap
     s
 }
 
+priv fn optional_text_cell(rows: bsqlite.RowSet, row: u64, column: u64) -> Option<str> fails { AppError } {
+    if cell(rows, row, column)?.is_null() { .None } else { .Some(text_cell(rows, row, column)?) }
+}
+
 priv fn decode_item(rows: bsqlite.RowSet, row: u64) -> Item fails { AppError } {
-    let extract = cell(rows, row, 3)?
     let confidence = cell(rows, row, 9)?
     Item {
         id: int_cell(rows, row, 0)?,
         source: parse_source(text_cell(rows, row, 1)?)?,
         raw_input: text_cell(rows, row, 2)?,
-        doc_extract: if extract.is_null() { .None } else { .Some(text_cell(rows, row, 3)?) },
+        doc_extract: optional_text_cell(rows, row, 3)?,
+        source_path: optional_text_cell(rows, row, 12)?,
         draft_title: text_cell(rows, row, 4)?,
         draft_body: text_cell(rows, row, 5)?,
         action: decode_action(text_cell(rows, row, 6)?, text_cell(rows, row, 7)?)?,

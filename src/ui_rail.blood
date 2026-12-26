@@ -1,0 +1,71 @@
+/// The left rail: what waits for a decision, or what was decided.
+namespace marrow
+
+/// Titles come from a model and have no limit, so they are cut before they are measured.
+pub const MAX_TITLE: u64 = 160
+
+priv fn draw_rail(s: State, w: f32, mut v: ui.View<Msg>) {
+    v.col("rail", ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v =>
+        let tray = v.style(ui.Style { bg: ink(SURFACE), radius: RADIUS_CONTROL })
+        v.col("tabs_pad", ui.Box { pad: ui.Insets.all(S3) }) { mut v =>
+            v.row("tabs", ui.Box { style: tray, gap: S1, pad: ui.Insets.all(S1) }) { mut v =>
+                tab(mut v, "queue_tab", "Queue (${s.cards.len()})", s.rail, .Queue)
+                tab(mut v, "activity_tab", "Activity", s.rail, .Activity)
+            }
+        }
+        match s.rail {
+            .Queue => v.scroll("queue", ui.Box { h: .Fill }) { mut v =>
+                if s.cards.is_empty() { rail_note(mut v, if s.loaded { "Nothing waiting." } else { "The queue couldn't be read." }) }
+                for card in s.cards { queue_row(card, s.selected == .Some(card.id), s.now, w, mut v) }
+            }
+            .Activity => v.scroll("activity", ui.Box { h: .Fill }) { mut v =>
+                if s.entries.is_empty() { rail_note(mut v, if s.loaded { "Nothing approved or skipped yet." } else { "The activity couldn't be read." }) }
+                for entry in s.entries { activity_row(entry, s.now, w, mut v) }
+            }
+        }
+    }
+}
+
+priv fn tab(mut v: ui.View<Msg>, key: str, label: str, shown: Rail, rail: Rail) {
+    let on = shown == rail
+    let style = button_style(mut v, TAB_PAD_Y, if on { CONTROL } else { SURFACE }, if on { CONTROL } else { LIFTED }, CONTROL, if on { TEXT } else { MUTED })
+    v.button_box(key, label, .Fill, .Fixed { pt: TAB_H }, style, .ShowRail(rail))
+}
+
+priv fn rail_note(mut v: ui.View<Msg>, words: str) {
+    let muted = text_style(mut v, small(), MUTED)
+    v.col("note", ui.Box { pad: ui.Insets.xy(S4, S2) }) { mut v => v.text_box("words", words, .Fill, .Hug, muted) }
+}
+
+priv fn queue_row(card: Card, selected: bool, now: i64, w: f32, mut v: ui.View<Msg>) {
+    let face = v.style(ui.Style { bg: ink(if selected { TINT } else { CANVAS }), hover_bg: ink(if selected { TINT } else { SURFACE }) })
+    let bar = v.style(ui.Style { bg: ink(if selected { BLOOD } else { CANVAS }), inherit_hover: true, hover_bg: ink(if selected { BLOOD } else { SURFACE }) })
+    let title = text_style(mut v, if selected { strong() } else { body() }, TEXT)
+    let muted = text_style(mut v, small(), MUTED)
+    v.row_at("row", card.id.to_u64(), ui.Box { h: .Fixed { pt: RAIL_ROW_H }, style: face }) { mut v =>
+        v.on_click(.Select { id: card.id })
+        v.rect("bar", ui.Box { w: .Fixed { pt: SELECTED_BAR_W }, h: .Fill, style: bar })
+        v.col("words", ui.Box { h: .Fill, gap: S1, justify: .Center, pad: ui.Insets.xy(S3, 0.0) }) { mut v =>
+            v.text("title", fit(mut v, clipped(card.title, MAX_TITLE), w - SELECTED_BAR_W - 2.0 * S3, if selected { strong() } else { body() }, 0), title)
+            v.row("meta", ui.Box { gap: S2, align: .Center }) { mut v =>
+                source_badge(mut v, card)
+                v.text("age", age(card.created_at, now), muted)
+            }
+        }
+    }
+}
+
+priv fn activity_row(entry: Entry, now: i64, w: f32, mut v: ui.View<Msg>) {
+    let title = text_style(mut v, body(), TEXT)
+    let muted = text_style(mut v, small(), MUTED)
+    let verb = text_style(mut v, badge_face(), if entry.wrote { SAGE } else { MUTED })
+    let path = text_style(mut v, path_face(), MUTED)
+    v.col_at("entry", entry.id.to_u64(), ui.Box { gap: S1, pad: ui.Insets.xy(S4, S2) }) { mut v =>
+        v.row("head", ui.Box { gap: S2, align: .Center }) { mut v =>
+            v.text("verb", entry.verb, verb)
+            v.text("age", if entry.decided_at is .Some(at) { age(at, now) } else { "time not kept" }, muted)
+        }
+        v.text("title", fit(mut v, clipped(entry.title, MAX_TITLE), w - 2.0 * S4, body(), 0), title)
+        v.text_box("path", if entry.wrote { entry.target } else { "Not written ${entry.target}" }, .Fill, .Hug, path)
+    }
+}

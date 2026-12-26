@@ -1,0 +1,208 @@
+/// Holds dated lists to the document they came from: calendar order, and no date lost. The model is
+/// told to do both, but with reasoning off it often sorts 28 February before 31 January and skips a date.
+namespace marrow
+
+priv const MONTHS: [str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+priv const MONTH_NAMES: [str; 12] = [
+    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
+]
+/// Sorts after every real date.
+priv const NO_DATE: u64 = 99_999_999
+
+priv struct ListItem { key: u64, body: str }
+
+/// `draft` in calendar order, followed by the sentences from `document` whose dates it left out. A
+/// draft without a dated list, such as a letter, isn't meant to repeat every date, so nothing is added.
+pub fn check_dates(draft: str, document: str) -> str {
+    let sorted = sort_dated_lists(draft)
+    if !has_dated_list(sorted) { return sorted }
+    let covered = dates_in(sorted)
+    let missed: Vec<ListItem> = []
+    for sentence in sentences(document) {
+        for key in dates_in(sentence) {
+            if covered.contains(key) { continue }
+            covered.push(key)
+            missed.push(ListItem { key, body: "- ${sentence}" })
+        }
+    }
+    if missed.is_empty() { return sorted }
+    missed.sort_by({ a, b => a.key.cmp(b.key) })
+    let lines: Vec<str> = []
+    // One sentence can hold two missed dates.
+    for item in missed { if !lines.contains(item.body) { lines.push(item.body.clone()) } }
+    "${sorted.trim_end()}\n\n## Also in the document\n${std.text.join(lines, "\n")}"
+}
+
+priv fn has_dated_list(text: str) -> bool {
+    let dated: u64 = 0
+    for line in text.split("\n") { if marker_len(line) > 0 && date_key(line) != NO_DATE { dated += 1 } }
+    dated >= 2
+}
+
+/// Splits Document AI text, where lines wrap in mid-sentence and tables are HTML.
+priv fn sentences(document: str) -> Vec<str> {
+    let found: Vec<str> = []
+    for block in document.replace("</tr>", "\n\n").replace("<", " <").split("\n\n") {
+        let text = ""
+        let in_tag = false
+        for c in block.replace("\n", " ").chars() {
+            if c == '<' { in_tag = true }
+            if !in_tag { text.push_scalar(c) }
+            if c == '>' { in_tag = false }
+        }
+        let from: u64 = 0
+        for i in 0..text.len() {
+            // "Rs. 620" doesn't end a sentence.
+            if i + 2 < text.len() && text.byte(i) == '.' && text.byte(i + 1) == ' ' && std.text.is_ascii_upper(text.byte(i + 2)) {
+                found.push(text[from..i + 1].trim())
+                from = i + 2
+            }
+        }
+        found.push(text[from..text.len()].trim())
+    }
+    found
+}
+
+/// Sorts every Markdown list in `text` where two items open with a date or most items name one. Items with no date go last, and
+/// numbered lists keep their numbers in order. Everything else is left as it is.
+pub fn sort_dated_lists(text: str) -> str {
+    let lines = text.split("\n")
+    let out: Vec<str> = []
+    let at: u64 = 0
+    let in_code = false
+    while at < lines.len() {
+        if lines[at].starts_with("```") { in_code = !in_code }
+        if in_code || marker_len(lines[at]) == 0 {
+            out.push(lines[at].clone())
+            at += 1
+            continue
+        }
+        at = sort_one_list(lines, at, mut out)
+    }
+    std.text.join(out, "\n")
+}
+
+/// Handles the list starting at `from` and returns the line after it.
+priv fn sort_one_list(lines: [str], from: u64, mut out: Vec<str>) -> u64 {
+    let markers: Vec<str> = []
+    let items: Vec<ListItem> = []
+    let loose = false
+    let at = from
+    while at < lines.len() {
+        let line = lines[at]
+        let marked = marker_len(line)
+        if marked > 0 {
+            markers.push(line[0..marked].clone())
+            items.push(ListItem { key: 0, body: line[marked..line.len()].clone() })
+        } else if line.starts_with(" ") || line.starts_with("\t") {
+            let last = items.len() - 1
+            items[last].body = "${items[last].body}\n$line"
+        } else if line.is_empty() && at + 1 < lines.len() && marker_len(lines[at + 1]) > 0 {
+            loose = true
+        } else { break }
+        at += 1
+    }
+    let dated: u64 = 0
+    let led_by_date: u64 = 0
+    for item in mut items {
+        item.key = date_key(item.body)
+        if item.key != NO_DATE { dated += 1 }
+        let colon = item.body.find(": ") catch { std.NotFound {} => 0 }
+        if date_key(item.body[0..colon]) != NO_DATE { led_by_date += 1 }
+    }
+    if led_by_date >= 2 || dated * 2 > items.len() { items.sort_by({ a, b => a.key.cmp(b.key) }) }
+    for i in 0..items.len() {
+        if loose && i > 0 { out.push("") }
+        out.push("${markers[i]}${items[i].body}")
+    }
+    at
+}
+
+/// Length of a top-level list marker with its space, such as `- ` or `12. `, or 0.
+priv fn marker_len(line: str) -> u64 {
+    if line.starts_with("- ") || line.starts_with("* ") || line.starts_with("+ ") { return 2 }
+    let digits = std.text.skip_bytes(line, 0, { b => std.text.is_ascii_digit(b) })
+    if digits > 0 && (std.text.matches_at(line, digits, ". ") || std.text.matches_at(line, digits, ") ")) { digits + 2 } else { 0 }
+}
+
+/// The first full date in `text` as yyyymmdd, or `NO_DATE`. A range counts as its first day.
+pub fn date_key(text: str) -> u64 {
+    let dates = dates_in(text)
+    if dates.is_empty() { NO_DATE } else { dates[0] }
+}
+
+/// Every full date in `text` as yyyymmdd, in reading order.
+// shortcut: English month names with a year only, add other forms when documents need them.
+priv fn dates_in(text: str) -> Vec<u64> {
+    let words = words_of(text)
+    let dates: Vec<u64> = []
+    for i in 0..words.len() {
+        let month = month_number(words[i])
+        if month == 0 { continue }
+        let year = year_near(words, i)
+        let day = if i > 0 { first_day(words, i - 1) } else { 0u64 }
+        if day == 0 { day = number_at(words, i + 1, 31) }
+        if year > 0 && day > 0 { dates.push(year * 10_000 + month * 100 + day) }
+    }
+    dates
+}
+
+/// The day before a month name, or the first of two in "22 and 23 January".
+priv fn first_day(words: [str], at: u64) -> u64 {
+    let day = number_at(words, at, 31)
+    if day == 0 || at < 2 || !is_joiner(words[at - 1]) { return day }
+    let earlier = number_at(words, at - 2, 31)
+    if earlier > 0 && earlier < day { earlier } else { day }
+}
+
+/// The year in "5 May 2027", "May 5, 2027" or "5 May to 9 June 2027", where `at` is the first month.
+priv fn year_near(words: [str], at: u64) -> u64 {
+    let end_month: u64 = 0
+    for ahead in [1u64, 2, 3, 4] {
+        let year = number_at(words, at + ahead, 2199)
+        // "30 December to 2 January 2028" starts in 2027.
+        if year >= 1900 { return if end_month > 0 && end_month < month_number(words[at]) { year - 1 } else { year } }
+        if at + ahead >= words.len() { return 0 }
+        let word = words[at + ahead]
+        if month_number(word) > 0 { end_month = month_number(word) }
+        if !is_joiner(word) && month_number(word) == 0 && number_at(words, at + ahead, 31) == 0 { return 0 }
+    }
+    0
+}
+
+priv fn is_joiner(word: str) -> bool { word == "to" || word == "and" || word == "until" }
+
+priv fn month_number(word: str) -> u64 {
+    for i in 0..12 { if word == MONTHS[i] || word == MONTH_NAMES[i] { return i + 1 } }
+    if word == "sept" { 9 } else { 0 }
+}
+
+/// The number at `at`, with or without "st", "nd", "rd" or "th", or 0 if there is none up to `max`.
+priv fn number_at(words: [str], at: u64, max: u64) -> u64 {
+    if at >= words.len() { return 0 }
+    let word = words[at]
+    let digits = std.text.skip_bytes(word, 0, { b => std.text.is_ascii_digit(b) })
+    if digits == 0 || digits > 4 { return 0 }
+    let rest = word[digits..word.len()]
+    if !rest.is_empty() && rest != "st" && rest != "nd" && rest != "rd" && rest != "th" { return 0 }
+    let n = std.text.parse_u64(word[0..digits]) catch { std.Malformed { .. } | std.Overflow { .. } => return 0 }
+    if n <= max { n } else { 0 }
+}
+
+/// Lowercase runs of ASCII letters and digits, with a dash read as "to".
+priv fn words_of(dashed: str) -> Vec<str> {
+    let text = dashed.replace("-", " to ").replace("\u{2013}", " to ")
+    let words: Vec<str> = []
+    let word = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 128 && std.text.is_ascii_alnum(b) {
+            word.push_byte(std.text.ascii_lower(b))
+        } else if !word.is_empty() {
+            words.push(word.clone())
+            word.clear()
+        }
+    }
+    if !word.is_empty() { words.push(move word) }
+    words
+}

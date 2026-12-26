@@ -2,7 +2,7 @@
 namespace marrow
 
 priv fn new_item(title: str, action: Action) -> NewItem {
-    NewItem { source: Source.Capture, raw_input: "it's a \"test\"", doc_extract: .None, draft_title: title.clone(), draft_body: "line 1\nनमस्ते", action: action.clone() }
+    NewItem { source: Source.Capture, raw_input: "it's a \"test\"", doc_extract: .None, source_path: .Some("/h/a.pdf"), draft_title: title.clone(), draft_body: "line 1\nनमस्ते", action: action.clone() }
 }
 
 priv const SAVE_OP: FileOp = FileOp { op_type: "save_draft", src_path: "", dst_path: "/d/1.md" }
@@ -20,6 +20,7 @@ test "items survive reopening the database file" {
                 source: Source.Capture,
                 raw_input: "it's a \"test\"",
                 doc_extract: .None,
+                source_path: .Some("/h/a.pdf"),
                 draft_title: "two",
                 draft_body: "line 1\nनमस्ते",
                 action: move_action,
@@ -63,6 +64,38 @@ test "a skipped or unknown item can't be approved" {
             assert skipped.err() == .Some(AppError.NotPending { id, status: Status.Skipped })
             let missing: Result<i64, AppError> = try Db.begin_approval(99, SAVE_OP)
             assert missing.err() == .Some(AppError.NotFound { id: 99 })
+        }
+    }
+}
+
+test "a store made before the newer columns opens, keeps its rows and gains each once" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/data")?
+        let db = bsqlite.Database.open_rw("/data/marrow.db")?
+        defer bsqlite.Database.close(move db)
+        let _ = db.exec(SCHEMA.replace(",\n  source_path TEXT,\n  decided_at INTEGER", ""))?
+        let _ = db.exec("INSERT INTO items (source, raw_input, draft_title, draft_body, action_type, action_payload, created_at) VALUES ('capture','old','Old','Body','save_draft','{}',5)")?
+        provide { DbLive("/data/marrow.db") } {
+            assert Db.get_item(1)?.source_path is .None
+            let id = Db.insert_item(new_item("new", Action.SaveDraft))?
+            assert Db.get_item(id)?.source_path == .Some("/h/a.pdf")
+            assert Db.list_items()?.len() == 2
+        }
+    }
+}
+
+test "activity lists decisions by when they were made, with the file change" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        provide { DbLive("/data/marrow.db") } {
+            for title in ["one", "two", "three"] { let _ = Db.insert_item(new_item(title, Action.SaveDraft))? }
+            std.sys.Clock.Test.advance(std.time.seconds(10))
+            Db.skip_item(3)?
+            std.sys.Clock.Test.advance(std.time.seconds(10))
+            let _ = Db.begin_approval(1, SAVE_OP)?
+            let done = Db.list_activity()?
+            assert done.len() == 2
+            assert done[0].item.id == 1 && done[0].op == .Some(SAVE_OP) && done[0].decided_at == .Some(20)
+            assert done[1].item.id == 3 && done[1].op is .None && done[1].decided_at == .Some(10)
         }
     }
 }

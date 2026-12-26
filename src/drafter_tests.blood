@@ -9,7 +9,7 @@ priv const EVENTS: [str; 3] = [
 ]
 
 priv fn plan_reply(action: str, src: str, dst: str) -> str {
-    r#"{"choices":[{"finish_reason":"stop","message":{"content":"{\"title\":\"Letter to landlord\",\"action\":\"ACTION\",\"src\":\"SRC\",\"dst\":\"DST\"}"}}]}"#
+    r#"{"choices":[{"finish_reason":"stop","message":{"content":"{\"title\":\"Letter to landlord\",\"shape\":\"list\",\"action\":\"ACTION\",\"src\":\"SRC\",\"dst\":\"DST\"}"}}]}"#
         .replace("ACTION", action).replace("SRC", src).replace("DST", dst)
 }
 
@@ -18,6 +18,7 @@ priv layer DbStub: Db {
     fn insert_item(_item: NewItem) -> i64 fails { AppError } { 1 }
     fn get_item(id: i64) -> Item fails { AppError } { fail AppError.NotFound { id } }
     fn list_items() -> Vec<Item> fails { AppError } { [] }
+    fn list_activity() -> Vec<Activity> fails { AppError } { [] }
     fn skip_item(id: i64) fails { AppError } { fail AppError.NotFound { id } }
     fn begin_approval(id: i64, _op: FileOp) -> i64 fails { AppError } { fail AppError.NotFound { id } }
     fn cancel_approval(id: i64, _undo_id: i64) fails { AppError } { fail AppError.NotFound { id } }
@@ -144,5 +145,17 @@ test "a folder src is Refused, and a protected dst is Refused without being prob
     }
     provide { ProbeTrap("/Users/me/a.pdf", "/Users/me/Bills"), DbStub, SarvamMock(plan_reply("move_file", "~/Bills", "~/b"), []) } {
         assert capture_quietly("x") == .Err(AppError.Refused { path: "/Users/me/Bills" })
+    }
+}
+
+test "a document's draft is queued in date order with the file it came from" {
+    let list = r#"{"choices":[{"delta":{"content":"1. 28 February 2027: b\n2. 31 January 2027: a"},"finish_reason":"stop"}]}"#
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), OneFile("/Users/me/a.pdf"), DocAiMock("Due"), SarvamMock(plan_reply("save_draft", "", ""), [list, "[DONE]"]) } {
+            let .Ok(id) = capture_with("checklist", .Some("~/a.pdf")) else { assert false; return }
+            let item = Db.get_item(id)?
+            assert item.draft_body == "1. 31 January 2027: a\n2. 28 February 2027: b"
+            assert item.source_path == .Some("/Users/me/a.pdf") && item.doc_extract == .Some("Due")
+        }
     }
 }

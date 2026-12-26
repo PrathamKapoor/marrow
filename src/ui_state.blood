@@ -1,0 +1,349 @@
+/// The window's state and what each message does to it. No drawing here, so it is tested without a window.
+namespace marrow
+
+/// Where the window's files are, and whether captures can run at all.
+pub struct Settings { pub home: str, pub data_dir: str, pub working_dir: str, pub has_key: bool }
+
+pub struct Job { pub prompt: str, pub file: Option<str> }
+
+/// What the worker reports back. Every job ends with one `Queued` or `Failed`.
+pub enum JobEvent { Reading, Drafting, Queued { id: i64 }, Failed { problem: str } }
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Stage { Idle, Reading, Drafting, Ready }
+
+/// What the left rail lists.
+@derive(Copy, std.Eq, std.Show)
+pub enum Rail { Queue, Activity }
+
+@derive(std.Eq, std.Show)
+pub enum Msg {
+    TypedPrompt(str),
+    TypedFile(str),
+    /// Swaps the short file name for the field that holds the whole path.
+    EditFile,
+    FileFocus { on: bool },
+    ShowRail(Rail),
+    Submit,
+    Poll,
+    Tick,
+    Select { id: i64 },
+    Step { down: bool },
+    Approve { id: i64 },
+    Skip { id: i64 },
+    Unlock { turn: u64 },
+}
+
+/// A pending item, ready to draw.
+@derive(std.Eq, std.Show)
+pub struct Card {
+    pub id: i64,
+    pub title: str,
+    pub from_file: bool,
+    pub file_name: str,
+    /// The file as it was attached, with the home folder as "~".
+    pub file_path: str,
+    pub request: str,
+    /// What Document AI read, to check the draft against.
+    pub extract: Vec<Line>,
+    /// What approving does, then the exact path it does it to.
+    pub action: str,
+    pub target: str,
+    pub lines: Vec<Line>,
+    pub created_at: i64,
+}
+
+/// A decided item, ready to draw.
+@derive(std.Eq, std.Show)
+pub struct Entry {
+    pub id: i64,
+    pub title: str,
+    pub wrote: bool,
+    pub verb: str,
+    pub target: str,
+    pub decided_at: Option<i64>,
+}
+
+pub struct State {
+    pub settings: Settings,
+    pub prompt: str = "",
+    pub file: str = "",
+    /// True while the path is being edited, so the field shows all of it.
+    pub file_open: bool = false,
+    /// The capture the worker has, kept so a failure can hand the text back.
+    pub job: Option<Job> = Option.None,
+    pub stage: Stage = Stage.Idle,
+    /// The reading step's name for this capture. Empty when it has no file.
+    pub reading: str = "",
+    pub cards: Vec<Card> = [],
+    pub selected: Option<i64> = Option.None,
+    pub rail: Rail = Rail.Queue,
+    pub entries: Vec<Entry> = [],
+    pub problem: Option<str> = Option.None,
+    /// What the last approval or skip did.
+    pub notice: Option<str> = Option.None,
+    /// False until the queue has been read, so a broken store never looks like an empty one.
+    pub loaded: bool = false,
+    pub locked: bool = false,
+    pub lock_turn: u64 = 0,
+    pub now: i64 = 0,
+}
+
+priv const POLL_MS: i64 = 50
+/// How long approve and skip stay off after one was used. The next card slides under the pointer,
+/// so a double click or a held key would otherwise act on a card nobody read.
+priv const LOCK_MS: i64 = 400
+
+pub fn State.is_busy(s: State) -> bool { s.job is .Some(_) }
+
+pub fn State.can_capture(s: State) -> bool { !s.is_busy() && !s.prompt.trim().is_empty() }
+
+pub fn open_state(move settings: Settings) -> State needs { Db, std.sys.Clock } {
+    let s = State { settings: move settings }
+    s.now = wall_seconds()
+    reload(mut s)
+    s
+}
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Job>, events: std.sync.Channel<JobEvent>)
+    needs { FsWrite, Db, std.sys.Clock }
+{
+    match move msg {
+        .TypedPrompt(text) => { s.prompt = move text; quiet(mut s) }
+        .TypedFile(text) => { s.file = move text; s.file_open = true; quiet(mut s) }
+        .EditFile => { s.file_open = true; cmds.focus(file_field()) }
+        .FileFocus { on } => s.file_open = on
+        .ShowRail(rail) => s.rail = rail
+        .Submit => submit(mut s, mut cmds, jobs)
+        .Poll => {
+            loop {
+                match events.try_recv() {
+                    .Ok(event) => apply_event(mut s, move event)
+                    .Err(_) => break
+                }
+            }
+            if s.is_busy() { cmds.after(std.time.millis(POLL_MS), .Poll) }
+        }
+        .Tick => s.now = wall_seconds()
+        .Select { id } => s.selected = .Some(id)
+        // The keys move through the queue, so show it.
+        .Step { down } => { s.rail = .Queue; step_selection(mut s, down) }
+        .Approve { id } => decide(mut s, id, true, mut cmds)
+        .Skip { id } => decide(mut s, id, false, mut cmds)
+        .Unlock { turn } => { if turn == s.lock_turn { s.locked = false } }
+    }
+}
+
+/// Typing puts the last result away.
+priv fn quiet(mut s: State) {
+    s.problem = .None
+    s.notice = .None
+    if s.stage is .Ready { s.stage = .Idle }
+}
+
+priv fn submit(mut s: State, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Job>) {
+    if !s.can_capture() { return }
+    quiet(mut s)
+    if !s.settings.has_key {
+        s.problem = .Some("SARVAM_API_KEY is not set. Set it in your shell, then open Marrow from there.")
+        return
+    }
+    let prompt = s.prompt.trim()
+    let file = file_path(s.file, s.settings.working_dir)
+    if jobs.try_send(Job { prompt: prompt.clone(), file: file.clone() }) is .Err(_) {
+        s.problem = .Some("The last capture is still running. Try again in a moment.")
+        return
+    }
+    s.reading = if file is .Some(path) { if path.ends_with(".pdf") || path.ends_with(".PDF") { "Reading PDF" } else { "Reading image" } } else { "" }
+    s.stage = if file is .Some(_) { Stage.Reading } else { Stage.Drafting }
+    s.job = .Some(Job { prompt, file: if file is .Some(_) { .Some(s.file.clone()) } else { .None } })
+    s.prompt = ""
+    s.file = ""
+    s.file_open = false
+    cmds.after(std.time.millis(POLL_MS), .Poll)
+}
+
+/// The typed path without the quotes a paste can carry, made absolute. `None` when nothing was typed.
+pub fn file_path(typed: str, working_dir: str) -> Option<str> {
+    let path = typed.trim()
+    for quote in ["'", "\""] {
+        if path.len() >= 2 && path.starts_with(quote) && path.ends_with(quote) { path = path[1..path.len() - 1].clone() }
+    }
+    if path.is_empty() { return .None }
+    if path.starts_with("/") || path.starts_with("~/") { return .Some(path) }
+    .Some(std.path.join(working_dir, path))
+}
+
+pub fn apply_event(mut s: State, move event: JobEvent) needs { Db } {
+    match move event {
+        .Reading => s.stage = .Reading
+        .Drafting => s.stage = .Drafting
+        .Queued { id } => {
+            s.stage = .Ready
+            s.job = .None
+            if s.selected is .None { s.selected = .Some(id) }
+            reload(mut s)
+        }
+        .Failed { problem } => {
+            s.stage = .Idle
+            s.problem = .Some(problem)
+            // Only into empty fields, so it never overwrites what was typed since.
+            if s.job is .Some(job) && s.prompt.is_empty() && s.file.is_empty() {
+                s.prompt = job.prompt.clone()
+                if job.file is .Some(path) { s.file = path.clone() }
+            }
+            s.job = .None
+        }
+    }
+}
+
+priv fn decide(mut s: State, id: i64, approving: bool, mut cmds: ui.Cmds<Msg>) needs { FsWrite, Db } {
+    // Started again on every ignored press, so a held key never gets through.
+    let was_locked = s.locked
+    s.locked = true
+    s.lock_turn += 1
+    cmds.after(std.time.millis(LOCK_MS), .Unlock { turn: s.lock_turn })
+    if was_locked { return }
+    let .Some(at) = card_index(s, id) else { return }
+    quiet(mut s)
+    let done = if approving { "Approved ${s.cards[at].target}" } else { "Skipped ${s.cards[at].title}" }
+    let result: Result<(), AppError> = try {
+        if approving { let _ = approve(id, std.path.join(s.settings.data_dir, "drafts"))? } else { Db.skip_item(id)? }
+    }
+    if s.selected is .None { s.selected = .Some(id) }
+    reload(mut s)
+    match result {
+        .Ok(_) => s.notice = .Some(done)
+        .Err(e) => s.problem = .Some(error_line(e))
+    }
+}
+
+/// Reads the pending items again. A selected card that is gone hands over to the one in its place.
+/// With no selection it makes none: the window takes the keyboard as it opens, so a ⌘Return meant
+/// for another app must find nothing to approve.
+pub fn reload(mut s: State) needs { Db } {
+    let old_at: u64 = if s.selected is .Some(id) { card_index(s, id) ?? 0 } else { 0 }
+    try {
+        let cards: Vec<Card> = []
+        for item in Db.list_items()? {
+            if item.status is .Pending { cards.push(card_of(item, s.settings.home)) }
+        }
+        let entries: Vec<Entry> = []
+        for done in Db.list_activity()? { entries.push(entry_of(done, s.settings)) }
+        s.cards = move cards
+        s.entries = move entries
+        s.loaded = true
+    } catch { e => s.problem = .Some(error_line(e)) }
+    let .Some(id) = s.selected else { return }
+    if card_index(s, id) is .Some(_) { return }
+    s.selected = if s.cards.is_empty() { .None } else { .Some(s.cards[std.num.min<u64>(old_at, s.cards.len() - 1)].id) }
+}
+
+priv fn step_selection(mut s: State, down: bool) {
+    if s.cards.is_empty() { return }
+    let .Some(id) = s.selected else { s.selected = .Some(s.cards[0].id); return }
+    let at = card_index(s, id) ?? 0
+    let next = if down { std.num.min<u64>(at + 1, s.cards.len() - 1) } else if at > 0 { at - 1 } else { 0 }
+    s.selected = .Some(s.cards[next].id)
+}
+
+pub fn card_index(s: State, id: i64) -> Option<u64> {
+    for i in 0..s.cards.len() { if s.cards[i].id == id { return .Some(i) } }
+    .None
+}
+
+priv fn wall_seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+// --- What a card says ---
+
+pub fn card_of(item: Item, home: str) -> Card {
+    let path = item.source_path ?? ""
+    Card {
+        id: item.id,
+        title: item.draft_title.clone(),
+        from_file: item.source_path is .Some(_) || item.doc_extract is .Some(_),
+        file_name: last_part(path),
+        file_path: from_home(path, home),
+        request: item.raw_input.clone(),
+        extract: prose_lines(item.doc_extract ?? ""),
+        action: if item.action is .SaveDraft { "Write Markdown draft" } else { "Move file" },
+        target: target_line(planned_op(item, "drafts"), home),
+        lines: prose_lines(item.draft_body),
+        created_at: item.created_at,
+    }
+}
+
+pub fn entry_of(done: Activity, settings: Settings) -> Entry {
+    let op = done.op ?? planned_op(done.item, "drafts")
+    let drafts = std.path.join(settings.data_dir, "drafts")
+    // Drafts read the way the dock showed them. A moved file is somewhere else, so it keeps its path.
+    if op.dst_path.starts_with("$drafts/") { op.dst_path = "drafts${op.dst_path[drafts.len()..op.dst_path.len()]}" }
+    Entry {
+        id: done.item.id,
+        title: done.item.draft_title.clone(),
+        wrote: done.op is .Some(_),
+        verb: match done.item.status {
+            .Approved => if done.item.action is .SaveDraft { "Wrote" } else { "Moved" }
+            .AutoDone => "Done automatically"
+            .Undone => "Undone"
+            .Skipped => "Skipped"
+            .Pending => "Pending"
+        },
+        target: target_line(op, settings.home),
+        decided_at: done.decided_at,
+    }
+}
+
+/// "→ drafts/7-reply.md", or "~/a.pdf → ~/Bills/a.pdf".
+priv fn target_line(op: FileOp, home: str) -> str {
+    let to = "→ ${from_home(op.dst_path, home)}"
+    if op.src_path.is_empty() { to } else { "${from_home(op.src_path, home)} $to" }
+}
+
+priv fn from_home(path: str, home: str) -> str {
+    if path.starts_with("$home/") { "~${path[home.len()..path.len()]}" } else { path.clone() }
+}
+
+pub fn last_part(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+priv const MINUTE: i64 = 60
+priv const HOUR: i64 = 3600
+priv const DAY: i64 = 86_400
+
+pub fn age(created_at: i64, now: i64) -> str {
+    let seconds = now - created_at
+    if seconds < MINUTE { return "just now" }
+    if seconds < HOUR { return "${seconds / MINUTE}m ago" }
+    if seconds < DAY { return "${seconds / HOUR}h ago" }
+    "${seconds / DAY}d ago"
+}
+
+priv const MAX_DETAIL: u64 = 160
+
+/// One line for the status strip: what went wrong, then what to do about it.
+pub fn error_line(e: AppError) -> str {
+    match e {
+        .Unauthorized { status } => "Unauthorized ($status). Check SARVAM_API_KEY."
+        .Status { status, body } => "Sarvam answered $status: ${clipped(body, MAX_DETAIL)}"
+        .Transport { detail } => "Can't reach Sarvam: ${clipped(detail, MAX_DETAIL)}"
+        .BadReply { detail } => "Sarvam's reply didn't make sense: ${clipped(detail, MAX_DETAIL)}"
+        .TruncatedStream => "The draft stream broke off, so nothing was queued. Capture again."
+        .Incomplete { finish_reason } => "The draft stopped early ($finish_reason), so nothing was queued."
+        .BadPlan { detail } => "The plan can't be used: ${clipped(detail, MAX_DETAIL)}"
+        .DocFailed { status, detail } => "Couldn't read the document ($status): ${clipped(detail, MAX_DETAIL)}"
+        .DocTimeout { .. } => "Reading the document took too long. Capture again."
+        .NotFound { id } => "Item $id is gone."
+        .NotPending { id, status } => "Item $id is already ${std.text.show(status)}."
+        .Sql { detail } => "The queue can't be read or saved: ${clipped(detail, MAX_DETAIL)}"
+        .BadRow { detail } => "The queue has a broken row: ${clipped(detail, MAX_DETAIL)}"
+        .Stuck { id, detail } => "Item $id says approved, but nothing changed on disk: ${clipped(detail, MAX_DETAIL)}"
+        .Missing { path } => "File not found: $path"
+        .AlreadyExists { path } => "Something is already at $path. Nothing was overwritten."
+        .Refused { path } => "Marrow may not touch $path."
+        .Io { path, detail } => "Couldn't use $path: ${clipped(detail, MAX_DETAIL)}"
+        .Output { detail } => clipped(detail, MAX_DETAIL)
+    }
+}
