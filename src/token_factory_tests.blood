@@ -1,0 +1,38 @@
+/// The fast model: titles for Pulse, and drafting when the switch is on.
+namespace marrow
+
+priv fn brief_reply(title: str) -> str {
+    r#"{"choices":[{"finish_reason":"stop","message":{"content":"{\"title\":\"TITLE\",\"summary\":\"From BESCOM.\"}"}}]}"#.replace("TITLE", title)
+}
+
+test "a brief is read from the reply, and one that can't be shown is refused" {
+    provide { TokenFactoryMock(brief_reply(" Pay BESCOM bill "), []) } {
+        assert quick_brief("Amount due")? == Brief { title: "Pay BESCOM bill", summary: "From BESCOM." }
+    }
+    for title in ["", "a\\\\u001b[2K", "a\u{202E}b"] {
+        provide { TokenFactoryMock(brief_reply(title), []) } {
+            let got: Result<Brief, AppError> = try quick_brief("x")
+            assert got.err() is .Some(AppError.BadReply { .. })
+        }
+    }
+    provide { TokenFactoryRejects(403) } {
+        let got: Result<Brief, AppError> = try quick_brief("x")
+        assert got.err() == .Some(AppError.Unauthorized { status: 403 })
+    }
+}
+
+test "each model gets the least reasoning it accepts" {
+    for model in ["sarvam-105b", "deepseekv4.1-flash-1214", "gemma4"] { assert stream_request(model, "s", "u").contains("\"model\":\"$model\",\"reasoning_effort\":\"none\"") }
+    assert stream_request("glm5.3-flash", "s", "u").contains("\"reasoning_effort\":\"low\"")
+}
+
+test "a fast draft uses only the Token Factory" {
+    provide { DbStub, OneFile("/Users/me/a.pdf"), SarvamRejects(500), TokenFactoryMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()) } {
+        let pieces = std.sync.Channel.new<str>(0)
+        let preview = pieces.sink()
+        let got: Result<i64, AppError> = try draft(Ask { prompt: "x", note: "x", fast: true }, .None, HOME, preview)
+        std.sync.Sink.release(move preview)
+        std.sync.Channel.release(move pieces)
+        assert got == .Ok(1)
+    }
+}

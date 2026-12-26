@@ -29,6 +29,12 @@ pub enum AppError {
     /// A file change failed and its approval couldn't be taken back: the item says approved, but
     /// nothing changed on disk.
     Stuck { id: i64, detail: str },
+    /// The item didn't pass the gate for running without an approval.
+    NotAutomatic { id: i64 },
+    /// Only a file move that went through can be undone.
+    NotUndoable { id: i64 },
+    /// The file was moved back, but the item still says it wasn't.
+    UndoNotSaved { id: i64, detail: str },
     // Files
     Missing { path: str },
     AlreadyExists { path: str },

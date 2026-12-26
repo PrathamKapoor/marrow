@@ -4,7 +4,7 @@ namespace marrow
 priv fn draw_pane(s: State, mut v: ui.View<Msg>) {
     v.col("pane", ui.Box { h: .Fill }) { mut v =>
         if s.selected is .Some(id) && card_index(s, id) is .Some(at) {
-            draw_header(s.cards[at], s.now, mut v)
+            draw_header(s, s.cards[at], mut v)
             rule(mut v, "header_rule")
             // Keyed by item, so each draft opens at its top and keeps its own place.
             v.scroll("draft${id}", ui.Box { h: .Fill }) { mut v =>
@@ -18,17 +18,34 @@ priv fn draw_pane(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn draw_header(card: Card, now: i64, mut v: ui.View<Msg>) {
+priv fn draw_header(s: State, card: Card, mut v: ui.View<Msg>) {
     let title = text_style(mut v, title_face(), TEXT)
     let muted = text_style(mut v, small(), MUTED)
     let outline = v.style(ui.Style { border: ink(HAIRLINE), border_w: BORDER, radius: RADIUS_BADGE })
-    let when = age(card.created_at, now)
+    let when = age(card.created_at, s.now)
     v.col("header", ui.Box { gap: S2, pad: ui.Insets.xy(S6, S4) }) { mut v =>
         v.text_box("title", clipped(card.title, MAX_TITLE), .Fill, .Hug, title)
         v.row("meta", ui.Box { gap: S2, align: .Center }) { mut v =>
             source_badge(mut v, card)
             v.text_box("source", if card.file_name.is_empty() { when } else { "${elided_name(card.file_name)}  ·  $when" }, .Fill, .Hug, muted)
             v.row("sandbox", ui.Box { w: .Hug, style: outline, pad: ui.Insets.xy(S2, BADGE_PAD_Y) }) { mut v => v.text("word", "Drafter: read-only", muted) }
+        }
+        if !card.lang.is_empty() { draw_languages(s, card, mut v) }
+    }
+}
+
+/// The languages this draft can be read and written in. The filled one is on screen, and is what
+/// Approve writes.
+priv fn draw_languages(s: State, card: Card, mut v: ui.View<Msg>) {
+    let muted = text_style(mut v, small(), MUTED)
+    let on = chip_style(mut v, true, S1)
+    let off = chip_style(mut v, false, S1)
+    v.row("languages", ui.Box { gap: S1 / 2.0, align: .Center }) { mut v =>
+        for l in LANGUAGES {
+            v.button_box(l.label, l.label, .Fixed { pt: LANGUAGE_W }, .Fixed { pt: CHIP_H }, if l.code == card.lang { on } else { off }, .Translate { id: card.id, lang: l.code.clone() })
+        }
+        if s.translating is .Some(work) && work.0 == card.id {
+            v.text_box("working", "${language_name(work.1)}…", .Fill, .Hug, muted)
         }
     }
 }
@@ -73,7 +90,7 @@ priv fn draw_source(card: Card, mut v: ui.View<Msg>) {
     v.col("source", ui.Box { gap: S2 }) { mut v =>
         rule(mut v, "rule")
         v.spacer("gap", .Fill, .Fixed { pt: S1 })
-        v.text("asked", "You asked", label)
+        v.text("asked", if card.from_pulse { "What Pulse found" } else { "You asked" }, label)
         v.text_box("request", card.request, .Fill, .Hug, muted)
         if !card.from_file { return }
         v.spacer("file_gap", .Fill, .Fixed { pt: S2 })
@@ -111,7 +128,7 @@ priv fn draw_empty(s: State, mut v: ui.View<Msg>) {
     let head = if !s.loaded { "The queue couldn't be read" } else if s.cards.is_empty() { "Queue clear" } else { "Nothing selected" }
     let words = if !s.loaded { "The line at the bottom says why." }
         else if s.cards.is_empty() { "Type what you're putting off in the bar above. To work from a PDF or a photo, paste its path beside it." }
-        else { "Pick a draft on the left, or press ⌘↓. Nothing is written until you approve it." }
+        else { "Pick a draft on the left, or press ⌘↓. No draft is written until you approve it." }
     v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(S5) }) { mut v =>
         v.col("words", ui.Box { max_w: EMPTY_MAX_W, gap: S2 }) { mut v =>
             v.text_box("title", head, .Fill, .Hug, title)

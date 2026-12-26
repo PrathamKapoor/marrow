@@ -1,0 +1,175 @@
+/// Pulse from a new file to its Undo, and what it must never do.
+namespace marrow
+
+priv const DIR: str = "/Users/me/Downloads"
+priv const NO_TEXT: AppError = AppError.DocFailed { status: "completed", detail: "no text found" }
+
+priv fn chore_reply() -> str { odds_reply("0.96", "0.03", "0.01", "0.04") }
+
+/// Takes `steps` looks and returns what they said.
+priv fn steps(mut w: Watch, count: u64) -> str needs { FsRead, FsWrite, Prism, TokenFactory, SarvamApi, DocAi, Db } fails { AppError } {
+    let pieces = std.sync.Channel.new<str>(1)
+    pieces.close()
+    defer std.sync.Channel.release(move pieces)
+    let preview = pieces.sink()
+    defer std.sync.Sink.release(move preview)
+    let said = ""
+    for _ in 0..count { said.push(pulse_step(mut w, HOME, preview)?) }
+    said
+}
+
+test "a sure chore is sorted, logged and undone, and stays put after that" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("$DIR/Archives")?
+        std.sys.write_text("$DIR/old.zip", "old")?
+        std.sys.write_text("$DIR/Archives/a.zip", "taken")?
+        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), FsWriteLive(HOME, "/data"), PrismMock(chore_reply()), TokenFactoryRejects(500), SarvamRejects(500), DocAiFails(NO_TEXT) } {
+            let w = Watch { dir: DIR }
+            assert steps(mut w, 1)? == ""
+            std.sys.write_text("$DIR/a.zip", "new")?
+            std.sys.write_text("$DIR/b.zip.crdownload", "half")?
+            // The first look only notes its size.
+            assert steps(mut w, 1)? == "" && Db.list_items()?.is_empty()
+            assert steps(mut w, 1)? == "Pulse moved a.zip to $DIR/Archives/a 2.zip (#1)"
+            assert steps(mut w, 3)? == ""
+            // What was there before, what was in the way and what is still arriving are untouched.
+            assert std.sys.Fs.read_text("$DIR/old.zip")? == "old" && std.sys.Fs.read_text("$DIR/Archives/a.zip")? == "taken"
+            assert std.sys.Fs.read_text("$DIR/Archives/a 2.zip")? == "new" && std.sys.Fs.exists("$DIR/b.zip.crdownload")?
+            let done = Db.list_activity()?
+            assert done.len() == 1 && done[0].item.status == Status.AutoDone && done[0].item.source == Source.Pulse
+            assert Db.undo_entries(1)?.len() == 1
+
+            assert undo(1)?.dst_path == "$DIR/a.zip"
+            assert std.sys.Fs.read_text("$DIR/a.zip")? == "new" && !std.sys.Fs.exists("$DIR/Archives/a 2.zip")?
+            let undone = Db.list_activity()?
+            assert undone[0].item.status == Status.Undone && undone[0].op is .Some(op) && op.op_type == MOVE_OP
+            assert steps(mut w, 4)? == "" && std.sys.Fs.exists("$DIR/a.zip")?
+            let again: Result<FileOp, AppError> = try undo(1)
+            assert again.err() == .Some(AppError.NotUndoable { id: 1 })
+        }
+    }
+}
+
+test "undo moves nothing when the move never happened or something stands in the way" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all(DIR)?
+        provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data") } {
+            std.sys.write_text("$DIR/a.zip", "a")?
+            let op = FileOp { op_type: MOVE_OP, src_path: "$DIR/a.zip", dst_path: "$DIR/Archives/a.zip" }
+            let id = queued("Sort", .MoveFile { src: op.src_path.clone(), dst: op.dst_path.clone() })?
+            // As after a crash between the log and the move.
+            let _ = Db.begin_approval(id, op, .Approved)?
+            let gone: Result<FileOp, AppError> = try undo(id)
+            assert gone.err() == .Some(AppError.Missing { path: op.dst_path.clone() })
+            // Moved after all, and a new file took the old name.
+            std.sys.Fs.make_dir_all("$DIR/Archives")?
+            std.sys.write_text(op.dst_path, "moved")?
+            let blocked: Result<FileOp, AppError> = try undo(id)
+            assert blocked.err() == .Some(AppError.AlreadyExists { path: op.src_path.clone() })
+            assert std.sys.Fs.read_text(op.src_path)? == "a" && std.sys.Fs.read_text(op.dst_path)? == "moved"
+            // Still undoable, with only the first change in the log.
+            assert Db.get_item(id)?.status == Status.Approved && Db.undo_entries(id)?.len() == 1
+            std.sys.Fs.remove(op.src_path)?
+            let _ = undo(id)?
+            assert std.sys.Fs.read_text(op.src_path)? == "moved"
+
+            let note = queued("Note", Action.SaveDraft)?
+            let _ = approve(note, "/data/drafts")?
+            let draft: Result<FileOp, AppError> = try undo(note)
+            assert draft.err() == .Some(AppError.NotUndoable { id: note }) && std.sys.Fs.exists("/data/drafts/2-note.md")?
+        }
+    }
+}
+
+test "the executor refuses an unasked move that Prism wasn't sure of or that leaves the folder" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all(DIR)?
+        std.sys.write_text("$DIR/a.zip", "a")?
+        provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data") } {
+            let good = NewItem {
+                source: .Pulse, raw_input: "x", doc_extract: .None, source_path: .Some("$DIR/a.zip"), draft_title: "x", draft_body: "x"
+                action: .MoveFile { src: "$DIR/a.zip", dst: "$DIR/Archives/a.zip" }, prism_route: .Auto, prism_confidence: .Some(0.95)
+            }
+            let bad: Vec<NewItem> = [
+                NewItem { prism_confidence: .Some(0.89), ..good.clone() },
+                NewItem { prism_confidence: .None, ..good.clone() },
+                NewItem { prism_route: .Review, ..good.clone() },
+                NewItem { source: .Capture, ..good.clone() },
+                NewItem { source_path: .Some("$DIR/b.zip"), ..good.clone() },
+                NewItem { action: .SaveDraft, ..good.clone() },
+                NewItem { action: .MoveFile { src: "$DIR/a.zip", dst: "$DIR/../Public/a.zip" }, ..good.clone() },
+            ]
+            for item in bad {
+                let id = Db.insert_item(item)?
+                let got: Result<FileOp, AppError> = try run_auto(id)
+                assert got.err() == .Some(AppError.NotAutomatic { id })
+                assert Db.get_item(id)?.status == Status.Pending && Db.undo_entries(id)?.is_empty()
+            }
+            assert std.sys.Fs.exists("$DIR/a.zip")?
+            let _ = run_auto(Db.insert_item(good)?)?
+            assert std.sys.Fs.exists("$DIR/Archives/a.zip")?
+        }
+    }
+}
+
+test "a bill is read, titled and queued for review, and the file stays" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all(DIR)?
+        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), FsWriteLive(HOME, "/data"), PrismMock(odds_reply("0.03", "0.95", "0.02", "0.8")), SarvamMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()) } {
+            let w = Watch { dir: DIR }
+            provide { DocAiMock("Due 2 January 2027"), TokenFactoryMock(brief_reply("Pay BESCOM bill"), []) } {
+                let _ = steps(mut w, 1)?
+                std.sys.write_text("$DIR/bill.pdf", "pdf")?
+                assert steps(mut w, 3)? == "Pulse queued: Pay BESCOM bill"
+            }
+            let item = Db.get_item(1)?
+            assert item.draft_title == "Pay BESCOM bill" && item.raw_input == "Pulse found bill.pdf. From BESCOM."
+            assert item.source == Source.Pulse && item.status == Status.Pending && item.prism_confidence == .Some(0.95)
+            assert item.doc_extract == .Some("Due 2 January 2027")
+            // No title from the fast model still means a draft, and no text still means a card.
+            provide { DocAiMock("Due"), TokenFactoryRejects(500) } {
+                std.sys.write_text("$DIR/c.pdf", "pdf")?
+                assert steps(mut w, 3)? == "Pulse queued: c.pdf" && Db.get_item(2)?.draft_title == "Letter to landlord"
+            }
+            provide { DocAiFails(NO_TEXT), TokenFactoryRejects(500) } {
+                std.sys.write_text("$DIR/d.png", "png")?
+                assert steps(mut w, 3)? == "Pulse queued: d.png"
+                assert Db.get_item(3)?.action == Action.MoveFile { src: "$DIR/d.png", dst: "$DIR/Images/d.png" }
+            }
+            assert std.sys.Fs.exists("$DIR/bill.pdf")? && std.sys.Fs.exists("$DIR/c.pdf")? && std.sys.Fs.exists("$DIR/d.png")?
+        }
+    }
+}
+
+test "noise is left alone, and a file is tried three times before it is reported" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all(DIR)?
+        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), FsWriteLive(HOME, "/data"), TokenFactoryRejects(500), SarvamRejects(500), DocAiFails(NO_TEXT) } {
+            let w = Watch { dir: DIR }
+            provide { PrismMock(odds_reply("0.02", "0.02", "0.96", "0.05")) } {
+                let _ = steps(mut w, 1)?
+                std.sys.write_text("$DIR/x.dat", "x")?
+                assert steps(mut w, 4)? == "Pulse left x.dat where it is"
+            }
+            provide { PrismFails(AppError.Transport { detail: "offline" }) } {
+                std.sys.write_text("$DIR/y.zip", "y")?
+                // Each try takes one look to settle and one to ask.
+                assert steps(mut w, 5)? == ""
+                assert steps(mut w, 1)?.contains("y.zip") && steps(mut w, 4)? == ""
+            }
+            provide { PrismFails(AppError.Unauthorized { status: 403 }) } {
+                std.sys.write_text("$DIR/z.zip", "z")?
+                assert steps(mut w, 2)?.contains("SARVAM_API_KEY")
+            }
+            assert Db.list_items()?.is_empty()
+        }
+    }
+}
+
+test "Pulse only watches a visible folder inside home" {
+    assert watch_dir("~/Downloads", HOME, "/data")? == DIR
+    for dir in ["/tmp", "/", "/etc", "/Users/me", "~/", "~/Library/x", "~/.ssh", "/Users/you/x", "~/Downloads/../../you", "~/data", "~/data/drafts"] {
+        let got: Result<str, AppError> = try watch_dir(dir, HOME, "/Users/me/data")
+        assert got.err() is .Some(AppError.Refused { .. })
+    }
+}

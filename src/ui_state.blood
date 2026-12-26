@@ -2,12 +2,30 @@
 namespace marrow
 
 /// Where the window's files are, and whether captures can run at all.
-pub struct Settings { pub home: str, pub data_dir: str, pub working_dir: str, pub has_key: bool }
+pub struct Settings { pub home: str, pub data_dir: str, pub working_dir: str, pub has_key: bool, pub pulse_dir: str = "~/Downloads" }
 
-pub struct Job { pub prompt: str, pub file: Option<str> }
+pub struct Job { pub prompt: str, pub file: Option<str>, pub fast: bool = false }
 
-/// What the worker reports back. Every job ends with one `Queued` or `Failed`.
-pub enum JobEvent { Reading, Drafting, Queued { id: i64 }, Failed { problem: str } }
+/// What the window hands to a worker. At most one of each is under way.
+pub enum Work {
+    Capture(Job),
+    Translate { id: i64, title: str, body: str, lang: str },
+    Look(Watch),
+}
+
+/// As many as there are kinds of `Work`, so none waits for another.
+pub const WORKERS: u64 = 3
+
+/// What a worker reports back. Every capture ends with one `Queued` or `Failed`, and the other kinds
+/// with one event of their own.
+pub enum JobEvent {
+    Reading,
+    Drafting,
+    Queued { id: i64 },
+    Failed { problem: str },
+    Translated { id: i64, result: Result<Translation, AppError> },
+    Looked { watch: Watch, result: Result<Found, AppError> },
+}
 
 @derive(Copy, std.Eq, std.Show)
 pub enum Stage { Idle, Reading, Drafting, Ready }
@@ -32,6 +50,11 @@ pub enum Msg {
     Approve { id: i64 },
     Skip { id: i64 },
     Unlock { turn: u64 },
+    Undo { id: i64 },
+    ToggleFast,
+    TogglePulse,
+    PulseTick,
+    Translate { id: i64, lang: str },
 }
 
 /// A pending item, ready to draw.
@@ -40,6 +63,9 @@ pub struct Card {
     pub id: i64,
     pub title: str,
     pub from_file: bool,
+    pub from_pulse: bool,
+    /// The language shown. Empty when the item isn't a draft, so it has no languages to pick from.
+    pub lang: str,
     pub file_name: str,
     /// The file as it was attached, with the home folder as "~".
     pub file_path: str,
@@ -61,6 +87,7 @@ pub struct Entry {
     pub wrote: bool,
     pub verb: str,
     pub target: str,
+    pub can_undo: bool,
     pub decided_at: Option<i64>,
 }
 
@@ -72,7 +99,19 @@ pub struct State {
     pub file_open: bool = false,
     /// The capture the worker has, kept so a failure can hand the text back.
     pub job: Option<Job> = Option.None,
+    /// Drafts with the Token Factory model in place of 105B.
+    pub fast: bool = false,
+    pub pulse_on: bool = false,
+    /// `None` while a worker has it.
+    pub watch: Option<Watch> = Option.None,
+    pub looking: bool = false,
+    /// The translation under way: the item and the language.
+    pub translating: Option<(i64, str)> = Option.None,
+    /// True while a `Poll` is on its way, so there is never more than one.
+    pub polling: bool = false,
     pub stage: Stage = Stage.Idle,
+    /// Which model the capture under way was started with.
+    pub job_fast: bool = false,
     /// The reading step's name for this capture. Empty when it has no file.
     pub reading: str = "",
     pub cards: Vec<Card> = [],
@@ -105,7 +144,7 @@ pub fn open_state(move settings: Settings) -> State needs { Db, std.sys.Clock } 
     s
 }
 
-pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Job>, events: std.sync.Channel<JobEvent>)
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Work>, events: std.sync.Channel<JobEvent>)
     needs { FsWrite, Db, std.sys.Clock }
 {
     match move msg {
@@ -118,11 +157,16 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.syn
         .Poll => {
             loop {
                 match events.try_recv() {
-                    .Ok(event) => apply_event(mut s, move event)
+                    .Ok(event) => {
+                        // The words under the pointer change, so a press meant for the old ones must miss.
+                        if event is .Translated { .. } { hold_buttons(mut s, mut cmds) }
+                        apply_event(mut s, move event)
+                    }
                     .Err(_) => break
                 }
             }
-            if s.is_busy() { cmds.after(std.time.millis(POLL_MS), .Poll) }
+            s.polling = false
+            keep_polling(mut s, mut cmds)
         }
         .Tick => s.now = wall_seconds()
         .Select { id } => s.selected = .Some(id)
@@ -131,7 +175,68 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.syn
         .Approve { id } => decide(mut s, id, true, mut cmds)
         .Skip { id } => decide(mut s, id, false, mut cmds)
         .Unlock { turn } => { if turn == s.lock_turn { s.locked = false } }
+        .Undo { id } => undo_move(mut s, id, mut cmds)
+        .ToggleFast => s.fast = !s.fast
+        .TogglePulse => toggle_pulse(mut s, mut cmds, jobs)
+        .PulseTick => look_again(mut s, mut cmds, jobs)
+        .Translate { id, lang } => translate_card(mut s, id, lang, mut cmds, jobs)
     }
+}
+
+/// Asks again soon, while a worker still owes an event.
+priv fn keep_polling(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.polling || !(s.is_busy() || s.looking || s.translating is .Some(_)) { return }
+    s.polling = true
+    cmds.after(std.time.millis(POLL_MS), .Poll)
+}
+
+priv const NO_KEY: str = "SARVAM_API_KEY is not set. Set it in your shell, then open Marrow from there."
+
+priv fn toggle_pulse(mut s: State, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Work>) {
+    quiet(mut s)
+    if s.pulse_on { s.pulse_on = false; s.watch = .None; s.notice = .Some("Pulse is off"); return }
+    if !s.settings.has_key { s.problem = .Some(NO_KEY); return }
+    let dir = watch_dir(s.settings.pulse_dir, s.settings.home, s.settings.data_dir) catch {
+        e => {
+            s.problem = .Some(error_line(e))
+            return
+        }
+    }
+    s.notice = .Some("Pulse is watching ${from_home(dir, s.settings.home)} for new files")
+    s.pulse_on = true
+    s.watch = .Some(Watch { dir })
+    look_again(mut s, mut cmds, jobs)
+}
+
+/// Hands the watch to a worker, unless one still has it.
+priv fn look_again(mut s: State, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Work>) {
+    if !s.pulse_on || s.looking { return }
+    let .Some(watch) = std.mem.replace(mut s.watch, .None) else { return }
+    if jobs.try_send(.Look(move watch)) is .Err(_) { s.pulse_on = false; s.problem = .Some("Pulse stopped. Turn it on again."); return }
+    s.looking = true
+    keep_polling(mut s, mut cmds)
+}
+
+/// Shows a draft in `lang`: at once if it has it already, or when a worker has translated it.
+priv fn translate_card(mut s: State, id: i64, lang: str, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Work>) needs { Db } {
+    if s.translating is .Some(_) { return }
+    let .Some(at) = card_index(s, id) else { return }
+    if s.cards[at].lang.is_empty() || s.cards[at].lang == lang { return }
+    quiet(mut s)
+    try {
+        let item = Db.get_item(id)?
+        let original = written_in(item.draft_body) == lang
+        if Db.choose_language(id, if original { .None } else { .Some(lang.clone()) })? {
+            hold_buttons(mut s, mut cmds)
+            reload(mut s)
+            return
+        }
+        if !s.settings.has_key { s.problem = .Some(NO_KEY); return }
+        let work = Work.Translate { id, title: item.draft_title.clone(), body: item.draft_body.clone(), lang: lang.clone() }
+        if jobs.try_send(move work) is .Err(_) { s.problem = .Some("Couldn't start the translation. Try again."); return }
+        s.translating = .Some((id, lang.clone()))
+        keep_polling(mut s, mut cmds)
+    } catch { e => s.problem = .Some(error_line(e)) }
 }
 
 /// Typing puts the last result away.
@@ -141,26 +246,27 @@ priv fn quiet(mut s: State) {
     if s.stage is .Ready { s.stage = .Idle }
 }
 
-priv fn submit(mut s: State, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Job>) {
+priv fn submit(mut s: State, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Work>) {
     if !s.can_capture() { return }
     quiet(mut s)
     if !s.settings.has_key {
-        s.problem = .Some("SARVAM_API_KEY is not set. Set it in your shell, then open Marrow from there.")
+        s.problem = .Some(NO_KEY)
         return
     }
     let prompt = s.prompt.trim()
     let file = file_path(s.file, s.settings.working_dir)
-    if jobs.try_send(Job { prompt: prompt.clone(), file: file.clone() }) is .Err(_) {
+    if jobs.try_send(.Capture(Job { prompt: prompt.clone(), file: file.clone(), fast: s.fast })) is .Err(_) {
         s.problem = .Some("The last capture is still running. Try again in a moment.")
         return
     }
     s.reading = if file is .Some(path) { if path.ends_with(".pdf") || path.ends_with(".PDF") { "Reading PDF" } else { "Reading image" } } else { "" }
     s.stage = if file is .Some(_) { Stage.Reading } else { Stage.Drafting }
-    s.job = .Some(Job { prompt, file: if file is .Some(_) { .Some(s.file.clone()) } else { .None } })
+    s.job_fast = s.fast
+    s.job = .Some(Job { prompt, file: if file is .Some(_) { .Some(s.file.clone()) } else { .None }, fast: s.fast })
     s.prompt = ""
     s.file = ""
     s.file_open = false
-    cmds.after(std.time.millis(POLL_MS), .Poll)
+    keep_polling(mut s, mut cmds)
 }
 
 /// The typed path without the quotes a paste can carry, made absolute. `None` when nothing was typed.
@@ -174,7 +280,7 @@ pub fn file_path(typed: str, working_dir: str) -> Option<str> {
     .Some(std.path.join(working_dir, path))
 }
 
-pub fn apply_event(mut s: State, move event: JobEvent) needs { Db } {
+pub fn apply_event(mut s: State, move event: JobEvent) needs { FsWrite, Db } {
     match move event {
         .Reading => s.stage = .Reading
         .Drafting => s.stage = .Drafting
@@ -194,16 +300,60 @@ pub fn apply_event(mut s: State, move event: JobEvent) needs { Db } {
             }
             s.job = .None
         }
+        .Translated { id, result } => {
+            s.translating = .None
+            try {
+                let done = (move result)?
+                Db.save_translation(id, done)?
+                s.notice = .Some("Now in ${language_name(done.lang)}. Approve writes this version.")
+            } catch { e => s.problem = .Some(error_line(e)) }
+            reload(mut s)
+        }
+        .Looked { watch, result } => {
+            s.looking = false
+            if s.pulse_on { s.watch = .Some(move watch) }
+            match move result {
+                .Ok(found) => show_found(mut s, found)
+                // The folder itself can't be read, so looking again wouldn't help.
+                .Err(e) => { s.pulse_on = false; s.watch = .None; s.problem = .Some("Pulse stopped. ${error_line(e)}") }
+            }
+        }
     }
 }
 
-priv fn decide(mut s: State, id: i64, approving: bool, mut cmds: ui.Cmds<Msg>) needs { FsWrite, Db } {
-    // Started again on every ignored press, so a held key never gets through.
+/// Runs a chore Pulse was sure of, here where `FsWrite` is and never in a worker.
+priv fn show_found(mut s: State, found: Found) needs { FsWrite, Db } {
+    if found is .Quiet { return }
+    // Turned off while a worker was looking: the chore stays in the queue instead.
+    if found is .Chore { id } && s.pulse_on { s.notice = .Some(chore_line(id, try run_auto(id))) }
+    else if found is .Failed { .. } { s.problem = .Some(found_line(found)) }
+    else { s.notice = .Some(found_line(found)) }
+    reload(mut s)
+}
+
+/// Turns approve, skip and undo off for a moment; returns whether they already were. Started again on
+/// every ignored press, so a held key never gets through.
+priv fn hold_buttons(mut s: State, mut cmds: ui.Cmds<Msg>) -> bool {
     let was_locked = s.locked
     s.locked = true
     s.lock_turn += 1
     cmds.after(std.time.millis(LOCK_MS), .Unlock { turn: s.lock_turn })
-    if was_locked { return }
+    was_locked
+}
+
+priv fn undo_move(mut s: State, id: i64, mut cmds: ui.Cmds<Msg>) needs { FsWrite, Db } {
+    if hold_buttons(mut s, mut cmds) { return }
+    quiet(mut s)
+    let result: Result<FileOp, AppError> = try undo(id)
+    reload(mut s)
+    match result {
+        .Ok(op) => s.notice = .Some("Undone. The file is back at ${from_home(op.dst_path, s.settings.home)}")
+        .Err(e) => s.problem = .Some(error_line(e))
+    }
+}
+
+priv fn decide(mut s: State, id: i64, approving: bool, mut cmds: ui.Cmds<Msg>) needs { FsWrite, Db } {
+    if hold_buttons(mut s, mut cmds) { return }
     let .Some(at) = card_index(s, id) else { return }
     quiet(mut s)
     let done = if approving { "Approved ${s.cards[at].target}" } else { "Skipped ${s.cards[at].title}" }
@@ -258,9 +408,15 @@ priv fn wall_seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns 
 
 pub fn card_of(item: Item, home: str) -> Card {
     let path = item.source_path ?? ""
+    let (title, body) = match item.translation {
+        .Some(t) => (t.title.clone(), t.body.clone())
+        .None => (item.draft_title.clone(), item.draft_body.clone())
+    }
     Card {
         id: item.id,
-        title: item.draft_title.clone(),
+        title,
+        from_pulse: item.source is .Pulse,
+        lang: if item.translation is .Some(t) { t.lang.clone() } else if item.action is .SaveDraft { written_in(body) } else { "" },
         from_file: item.source_path is .Some(_) || item.doc_extract is .Some(_),
         file_name: last_part(path),
         file_path: from_home(path, home),
@@ -268,7 +424,7 @@ pub fn card_of(item: Item, home: str) -> Card {
         extract: prose_lines(item.doc_extract ?? ""),
         action: if item.action is .SaveDraft { "Write Markdown draft" } else { "Move file" },
         target: target_line(planned_op(item, "drafts"), home),
-        lines: prose_lines(item.draft_body),
+        lines: prose_lines(body),
         created_at: item.created_at,
     }
 }
@@ -284,12 +440,13 @@ pub fn entry_of(done: Activity, settings: Settings) -> Entry {
         wrote: done.op is .Some(_),
         verb: match done.item.status {
             .Approved => if done.item.action is .SaveDraft { "Wrote" } else { "Moved" }
-            .AutoDone => "Done automatically"
+            .AutoDone => if done.item.prism_confidence is .Some(p) { "Pulse moved it, ${(p * 100.0).to_u64()}% sure" } else { "Pulse moved it" }
             .Undone => "Undone"
             .Skipped => "Skipped"
             .Pending => "Pending"
         },
-        target: target_line(op, settings.home),
+        target: if done.item.status is .Undone { "Back at ${from_home(op.src_path, settings.home)}" } else { target_line(op, settings.home) },
+        can_undo: can_undo(done.item),
         decided_at: done.decided_at,
     }
 }
@@ -340,6 +497,9 @@ pub fn error_line(e: AppError) -> str {
         .Sql { detail } => "The queue can't be read or saved: ${clipped(detail, MAX_DETAIL)}"
         .BadRow { detail } => "The queue has a broken row: ${clipped(detail, MAX_DETAIL)}"
         .Stuck { id, detail } => "Item $id says approved, but nothing changed on disk: ${clipped(detail, MAX_DETAIL)}"
+        .NotAutomatic { id } => "Item $id needs your approval."
+        .NotUndoable { id } => "Item $id has no file move to undo."
+        .UndoNotSaved { id, detail } => "The file is back, but item $id couldn't be updated: ${clipped(detail, MAX_DETAIL)}"
         .Missing { path } => "File not found: $path"
         .AlreadyExists { path } => "Something is already at $path. Nothing was overwritten."
         .Refused { path } => "Marrow may not touch $path."

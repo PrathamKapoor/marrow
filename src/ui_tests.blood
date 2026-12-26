@@ -17,7 +17,7 @@ priv fn queue(title: str, action: Action) -> i64 needs { Db } fails { AppError }
 
 /// Sends one message through `update` with channels nobody else uses.
 priv fn send(mut s: State, move msg: Msg) needs { FsWrite, Db, std.sys.Clock } {
-    let jobs = std.sync.Channel.new<Job>(1)
+    let jobs = std.sync.Channel.new<Work>(1)
     let events = std.sync.Channel.new<JobEvent>(1)
     let cmds = ui.Cmds.new<Msg>()
     update(mut s, move msg, mut cmds, jobs, events)
@@ -127,14 +127,14 @@ test "a store that can't be read is not shown as an empty queue" {
 test "the worker reads, drafts and queues, and outlives a failed job" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all(HOME)?
-        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), SarvamMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()), DocAiMock("") } {
-            let jobs = std.sync.Channel.new<Job>(1)
+        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), SarvamMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()), DocAiMock(""), TokenFactoryRejects(500), PrismMock(""), TranslateEcho } {
+            let jobs = std.sync.Channel.new<Work>(1)
             let events = std.sync.Channel.new<JobEvent>(8)
             let seen: Vec<str> = []
             scope {
                 let worker = fork { serve(jobs, events, HOME) }
                 for file in [Option<str>.Some("/Users/me/gone.pdf"), .None] {
-                    let _ = jobs.try_send(Job { prompt: "tell the landlord", file: file.clone() })
+                    let _ = jobs.try_send(.Capture(Job { prompt: "tell the landlord", file: file.clone() }))
                     loop {
                         let event = events.recv() catch { std.sync.ChannelClosed {} => break }
                         match event {
@@ -142,6 +142,7 @@ test "the worker reads, drafts and queues, and outlives a failed job" {
                             .Drafting => seen.push("drafting")
                             .Queued { id } => { seen.push("queued $id"); break }
                             .Failed { problem } => { seen.push(problem); break }
+                            _ => break
                         }
                     }
                 }
@@ -173,6 +174,63 @@ test "a shortened name keeps its end, and short text is left alone" {
     assert elided("a.pdf", 5, 9, 4) == "a.pdf"
 }
 
+test "Pulse runs a chore from the window, and Undo in Activity puts the file back" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all(DIR)?
+        std.sys.write_text("$DIR/a.zip", "a")?
+        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), FsWriteLive(HOME, "/data") } {
+            let s = open_state(settings(true))
+            send(mut s, .TogglePulse)
+            assert s.pulse_on && s.looking && s.watch is .None
+            let id = propose_sort("$DIR/a.zip", "Archives", .Auto, 0.96, "x")?
+            apply_event(mut s, .Looked { watch: Watch { dir: DIR }, result: .Ok(.Chore { id }) })
+            assert !s.looking && s.watch is .Some(_) && s.cards.is_empty() && s.selected is .None
+            assert std.sys.Fs.exists("$DIR/Archives/a.zip")?
+            assert s.entries[0].can_undo && s.entries[0].verb == "Pulse moved it, 96% sure"
+            send(mut s, .Undo { id })
+            assert std.sys.Fs.exists("$DIR/a.zip")? && !s.entries[0].can_undo && s.entries[0].target == "Back at ~/Downloads/a.zip"
+
+            // Turned off while a worker was looking: the chore waits for approval instead.
+            send(mut s, .TogglePulse)
+            let late = propose_sort("$DIR/a.zip", "Archives", .Auto, 0.96, "x")?
+            apply_event(mut s, .Looked { watch: Watch { dir: DIR }, result: .Ok(.Chore { id: late }) })
+            assert std.sys.Fs.exists("$DIR/a.zip")? && s.cards.len() == 1 && s.cards[0].from_pulse && s.watch is .None
+        }
+    }
+}
+
+test "a language is translated once, holds the buttons as it lands, and is what gets approved" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data") } {
+            let id = queue("Pay rent", .SaveDraft)?
+            let s = open_state(settings(true))
+            send(mut s, .Select { id })
+            assert s.cards[0].lang == "en-IN"
+            send(mut s, .Translate { id, lang: "hi-IN" })
+            assert s.translating == .Some((id, "hi-IN"))
+            apply_event(mut s, .Translated { id, result: .Ok(Translation { lang: "hi-IN", title: "किराया", body: "नमस्ते" }) })
+            assert s.translating is .None && s.cards[0].lang == "hi-IN" && s.cards[0].lines[0].text == "नमस्ते"
+            send(mut s, .Translate { id, lang: "en-IN" })
+            assert s.cards[0].lang == "en-IN" && s.translating is .None && s.locked
+            send(mut s, .Unlock { turn: s.lock_turn })
+            send(mut s, .Translate { id, lang: "hi-IN" })
+            assert s.cards[0].lang == "hi-IN" && s.translating is .None
+            // The words just changed, so this press was meant for the old ones.
+            send(mut s, .Approve { id })
+            assert Db.get_item(id)?.status == Status.Pending
+            send(mut s, .Unlock { turn: s.lock_turn })
+            send(mut s, .Approve { id })
+            assert std.sys.Fs.exists("/data/drafts/1-pay-rent-hi.md")?
+
+            let other = queue("Other", .SaveDraft)?
+            reload(mut s)
+            send(mut s, .Translate { id: other, lang: "ta-IN" })
+            apply_event(mut s, .Translated { id: other, result: .Err(AppError.Status { status: 429, body: "slow down" }) })
+            assert s.problem is .Some(_) && s.translating is .None && s.cards[0].lang == "en-IN"
+        }
+    }
+}
+
 // --- Layout ---
 
 priv fn worst_state() -> State {
@@ -194,6 +252,12 @@ priv fn worst_state() -> State {
         entry_of(Activity { item: item(4, "Jo", "x", .None, .SaveDraft), op: .None, decided_at: .None }, s.settings),
     ]
     s.selected = .Some(3)
+    s.pulse_on = true
+    s.fast = true
+    s.settings.pulse_dir = LONG_PATH
+    s.translating = .Some((3, "ml-IN"))
+    s.entries[0].can_undo = true
+    s.entries[0].verb = "Pulse moved it, 100% sure"
     s
 }
 

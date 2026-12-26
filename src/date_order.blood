@@ -9,12 +9,15 @@ priv const MONTH_NAMES: [str; 12] = [
 /// Sorts after every real date.
 priv const NO_DATE: u64 = 99_999_999
 
+/// The longest date range that opens an item, as in "28 September 2027 to 12 December 2027".
+priv const MAX_LEAD: u64 = 40
+
 priv struct ListItem { key: u64, body: str }
 
 /// `draft` in calendar order, followed by the sentences from `document` whose dates it left out. A
 /// draft without a dated list, such as a letter, isn't meant to repeat every date, so nothing is added.
 pub fn check_dates(draft: str, document: str) -> str {
-    let sorted = sort_dated_lists(draft)
+    let sorted = sort_dated_lists(with_numbers(draft))
     if !has_dated_list(sorted) { return sorted }
     let covered = dates_in(sorted)
     let missed: Vec<ListItem> = []
@@ -31,6 +34,23 @@ pub fn check_dates(draft: str, document: str) -> str {
     // One sentence can hold two missed dates.
     for item in missed { if !lines.contains(item.body) { lines.push(item.body.clone()) } }
     "${sorted.trim_end()}\n\n## Also in the document\n${std.text.join(lines, "\n")}"
+}
+
+/// 105B sometimes leaves the numbers off, which would show the list as one paragraph and leave it unsorted.
+priv fn with_numbers(draft: str) -> str {
+    let lines = draft.split("\n")
+    for line in lines { if marker_len(line) > 0 { return draft.clone() } }
+    let out: Vec<str> = []
+    let n: u64 = 0
+    for line in lines {
+        let colon = line.find(": ") catch { std.NotFound {} => 0 }
+        let opens_list = !line.is_empty() && std.text.is_ascii_digit(line.byte(0)) && colon <= MAX_LEAD && date_key(line[0..colon]) != NO_DATE
+        if !line.is_empty() && (n > 0 || opens_list) {
+            n += 1
+            out.push("$n. $line")
+        } else { out.push(line.clone()) }
+    }
+    std.text.join(out, "\n")
 }
 
 priv fn has_dated_list(text: str) -> bool {

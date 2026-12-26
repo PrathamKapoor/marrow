@@ -10,7 +10,14 @@ pub shareable service FsRead {
     /// The bytes of the regular file at `path`. Links, hidden files, `Library` and anything outside
     /// `home` are refused, so a document can only come from where the app may also move files.
     fn read_file(path: str) -> Vec<u8> fails { AppError };
+    /// Names of the regular files directly in the folder `dir`, which must be where the app may move files.
+    fn list_files(dir: str) -> Vec<str> fails { AppError };
+    /// Changes while a file is still being written.
+    fn stamp_of(path: str) -> Stamp fails { AppError };
 }
+
+@derive(Copy, std.Eq, std.Show)
+pub struct Stamp { pub size: u64, pub modified: i64 }
 
 /// Every file change the app can make. Neither operation overwrites anything.
 pub shareable service FsWrite {
@@ -21,6 +28,11 @@ pub shareable service FsWrite {
 pub layer FsReadLive(home: str): FsRead needs { std.sys.Fs } {
     fn kind_of(path: str) -> PathKind fails { AppError } { path_kind(path)? }
     fn read_file(path: str) -> Vec<u8> fails { AppError } { read_file_in(home, path)? }
+    fn list_files(dir: str) -> Vec<str> fails { AppError } { list_files_in(home, dir)? }
+    fn stamp_of(path: str) -> Stamp fails { AppError } {
+        let stat = std.sys.Fs.stat(path) catch { e => fail io_error(path, e) }
+        Stamp { size: stat.len, modified: stat.modified.ns }
+    }
 }
 
 /// Creates files only under `data_dir`, and moves files only between visible folders in `home`.
@@ -92,6 +104,14 @@ priv fn read_file_in(home: str, path: str) -> Vec<u8> needs { std.sys.Fs } fails
     std.bytes.Bytes.into_vec(move bytes)
 }
 
+priv fn list_files_in(home: str, dir: str) -> Vec<str> needs { std.sys.Fs } fails { AppError } {
+    if !is_movable_path(real_path(dir)?, real_path(home)?) { fail AppError.Refused { path: dir.clone() } }
+    let entries = std.sys.Fs.list(dir) catch { e => fail io_error(dir, e) }
+    let names: Vec<str> = []
+    for entry in entries { if entry.kind is .File { names.push(entry.name.clone()) } }
+    names
+}
+
 /// `path` as an absolute path or one starting with `~/`, read from the working directory otherwise.
 pub fn from_working_dir(path: str) -> str needs { std.sys.Fs } fails { AppError } {
     if path.starts_with("/") || path.starts_with("~/") { return path.clone() }
@@ -127,9 +147,15 @@ priv fn move_new_in(home: str, src: str, dst: str) needs { std.sys.Fs } fails { 
         .Nothing => fail AppError.Missing { path: src.clone() }
         _ => fail AppError.Refused { path: src.clone() }
     }
-    // shortcut: another program could create `dst` between this check and the rename; use
-    // renamex_np(RENAME_EXCL) if moves ever run unattended.
-    if !(path_kind(dst)? is .Nothing) { fail AppError.AlreadyExists { path: dst.clone() } }
     make_parent(dst)?
-    std.sys.Fs.rename(src, dst) catch { e => fail io_error(src, e) }
+    // An empty file claims `dst` first: that fails if anything is there, so the rename can only ever
+    // replace the claim and never another program's file.
+    let claim = std.sys.Fs.open(dst, std.sys.OpenHow.CreateNew) catch { e => fail io_error(dst, e) }
+    std.sys.Fs.close_quiet(move claim)
+    std.sys.Fs.rename(src, dst) catch {
+        e => {
+            let _ = try std.sys.Fs.remove(dst)
+            fail io_error(src, e)
+        }
+    }
 }

@@ -64,6 +64,10 @@ priv fn activity_row(entry: Entry, now: i64, w: f32, mut v: ui.View<Msg>) {
         v.row("head", ui.Box { gap: S2, align: .Center }) { mut v =>
             v.text("verb", entry.verb, verb)
             v.text("age", if entry.decided_at is .Some(at) { age(at, now) } else { "time not kept" }, muted)
+            if entry.can_undo {
+                v.spacer("gap", .Fill, .Fixed { pt: BORDER })
+                v.button_box("undo", "Undo", .Hug, .Fixed { pt: CHIP_H }, chip_style(mut v, true), .Undo { id: entry.id })
+            }
         }
         v.text("title", fit(mut v, clipped(entry.title, MAX_TITLE), w - 2.0 * S4, body(), 0), title)
         v.text_box("path", if entry.wrote { entry.target } else { "Not written ${entry.target}" }, .Fill, .Hug, path)

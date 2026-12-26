@@ -69,10 +69,10 @@ test "malformed or empty replies are BadReply, not traps" {
 }
 
 test "requests always turn reasoning off" {
-    let plan = json_request("s", "u", "plan", "{\"type\":\"object\"}")?
+    let plan = json_request(MODEL_105B, "s", "u", "plan", "{\"type\":\"object\"}")?
     assert plan.contains("\"reasoning_effort\":\"none\"")
     assert plan.contains("\"strict\":true,\"schema\":{\"type\":\"object\"}")
-    let draft = stream_request("s", "u")
+    let draft = stream_request(MODEL_105B, "s", "u")
     assert draft.contains("\"reasoning_effort\":\"none\"")
     assert draft.contains("\"stream\":true")
 }

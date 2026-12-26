@@ -57,7 +57,11 @@ pub const BADGE_PAD_Y: f32 = 3.0
 /// The window draws under its title bar, so content starts below the close button.
 pub const TITLE_BAR_H: f32 = 28.0
 pub const STATUS_H: f32 = 32.0
-pub const PIPELINE_H: f32 = 16.0
+pub const PIPELINE_H: f32 = 20.0
+/// Small text buttons: the toggles, the languages and Undo.
+pub const CHIP_H: f32 = 20.0
+pub const CHIP_PAD_Y: f32 = 3.0
+pub const LANGUAGE_W: f32 = 30.0
 pub const PATH_FIELD_W: f32 = 240.0
 pub const RAIL_SHARE: f32 = 0.32
 pub const RAIL_MIN_W: f32 = 240.0

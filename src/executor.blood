@@ -1,12 +1,52 @@
-/// Local execution: the only module that holds `FsWrite`. It runs on an explicit approval.
+/// Local execution: the only module that calls `FsWrite`. It runs on an explicit approval, on a Pulse
+/// chore that passed Prism's gate, or to undo a move.
 namespace marrow
 
 /// Carries out a pending item and returns what changed. The undo record is logged first, and taken
 /// back if the change fails.
 pub fn approve(id: i64, drafts_dir: str) -> FileOp needs { FsWrite, Db } fails { AppError } {
     let item = Db.get_item(id)?
-    let op = planned_op(item, drafts_dir)
-    let undo_id = Db.begin_approval(id, op)?
+    carry_out(item, planned_op(item, drafts_dir), .Approved)?
+}
+
+/// Runs a Pulse chore nobody approved. It checks the gate again here, so nothing upstream can get a
+/// file moved out of its folder, or moved at all without Prism being sure.
+pub fn run_auto(id: i64) -> FileOp needs { FsWrite, Db } fails { AppError } {
+    let item = Db.get_item(id)?
+    let .MoveFile { src, dst } = item.action.clone() else { fail AppError.NotAutomatic { id } }
+    let folder = std.path.parent(src) catch { _ => fail AppError.NotAutomatic { id } }
+    let sure = item.prism_route is .Auto && (item.prism_confidence ?? 0.0) >= AUTO_MIN
+    if !(sure && item.source is .Pulse && item.source_path == .Some(src) && is_inside(dst, folder)) {
+        fail AppError.NotAutomatic { id }
+    }
+    carry_out(item, planned_op(item, ""), .AutoDone)?
+}
+
+/// Moves a file back to where it was, and returns that change. `move_new` refuses when the file has
+/// left `dst` or something new stands at `src`, so a crash or a later edit can't lose anything.
+pub fn undo(id: i64) -> FileOp needs { FsWrite, Db } fails { AppError } {
+    let item = Db.get_item(id)?
+    if !can_undo(item) { fail AppError.NotUndoable { id } }
+    let done: Option<FileOp> = .None
+    for entry in Db.undo_entries(id)? { if entry.op.op_type == MOVE_OP { done = .Some(entry.op.clone()) } }
+    let .Some(op) = done else { fail AppError.NotUndoable { id } }
+    let back = FileOp { op_type: UNDO_OP, src_path: op.dst_path.clone(), dst_path: op.src_path.clone() }
+    let log_id = Db.begin_undo(id, back)?
+    let moved: Result<(), AppError> = try FsWrite.move_new(back.src_path, back.dst_path)
+    if move moved is .Err(e) {
+        // If this fails too, the item can still be undone: only `finish_undo` closes it.
+        let _ = try Db.cancel_undo(log_id)
+        fail e
+    }
+    Db.finish_undo(id) catch { e => fail AppError.UndoNotSaved { id, detail: std.text.show(e) } }
+    back
+}
+
+pub fn can_undo(item: Item) -> bool { item.action is .MoveFile { .. } && (item.status is .Approved | .AutoDone) }
+
+priv fn carry_out(item: Item, op: FileOp, done: Status) -> FileOp needs { FsWrite, Db } fails { AppError } {
+    let id = item.id
+    let undo_id = Db.begin_approval(id, op, done)?
     let changed: Result<(), AppError> = try run_op(item, op)
     if move changed is .Err(e) {
         let undone: Result<(), AppError> = try Db.cancel_approval(id, undo_id)
@@ -15,20 +55,30 @@ pub fn approve(id: i64, drafts_dir: str) -> FileOp needs { FsWrite, Db } fails {
         }
         fail e
     }
-    op
+    op.clone()
 }
 
 /// The file change that approving `item` makes. The window shows its paths before asking.
 pub fn planned_op(item: Item, drafts_dir: str) -> FileOp {
     match item.action {
-        .SaveDraft => FileOp { op_type: "save_draft", src_path: "", dst_path: std.path.join(drafts_dir, "${item.id}-${slug(item.draft_title)}.md") }
-        .MoveFile { src, dst } => FileOp { op_type: "move_file", src_path: src.clone(), dst_path: dst.clone() }
+        .SaveDraft => {
+            let suffix = if item.translation is .Some(t) { "-${t.lang[0..2]}" } else { "" }
+            FileOp { op_type: "save_draft", src_path: "", dst_path: std.path.join(drafts_dir, "${item.id}-${slug(item.draft_title)}$suffix.md") }
+        }
+        .MoveFile { src, dst } => FileOp { op_type: MOVE_OP, src_path: src.clone(), dst_path: dst.clone() }
     }
 }
 
 priv fn run_op(item: Item, op: FileOp) needs { FsWrite } fails { AppError } {
     match item.action {
-        .SaveDraft => FsWrite.write_new(op.dst_path, "# ${item.draft_title}\n\n${item.draft_body}\n")?
+        .SaveDraft => {
+            // The language on screen when it was approved.
+            let (title, body) = match item.translation {
+                .Some(t) => (t.title.clone(), t.body.clone())
+                .None => (item.draft_title.clone(), item.draft_body.clone())
+            }
+            FsWrite.write_new(op.dst_path, "# $title\n\n$body\n")?
+        }
         .MoveFile { src, dst } => FsWrite.move_new(src, dst)?
     }
 }

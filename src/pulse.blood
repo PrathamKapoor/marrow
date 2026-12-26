@@ -1,0 +1,203 @@
+/// Pulse: watches one folder, asks Prism about each new file, and prepares the next step. Like the
+/// drafter it only reads: a chore it is sure of is queued here and run by the executor.
+namespace marrow
+
+/// How often the folder is looked at. A new file waits one more look, to see that it stopped growing.
+pub const PULSE_SECONDS: i64 = 3
+/// How many times a file is tried when Sarvam can't be reached.
+priv const MAX_TRIES: u64 = 3
+/// Text files longer than this are treated as data, not something to read.
+priv const MAX_TEXT_BYTES: u64 = 262_144
+/// How much of a text file Prism sees.
+priv const TRIAGE_CHARS: u64 = 2000
+
+/// What Pulse remembers about the folder between looks.
+pub struct Watch {
+    pub dir: str,
+    /// False until the first look, which only learns what was already there.
+    started: bool = false,
+    known: Set<str> = Set.new(),
+    settling: Map<str, Stamp> = Map.new(),
+    tries: Map<str, u64> = Map.new(),
+}
+
+/// What one look led to.
+@derive(std.Eq, std.Show)
+pub enum Found {
+    Quiet,
+    /// Queued with Prism's go-ahead, for the executor to run.
+    Chore { id: i64 },
+    /// Queued for the person.
+    Review { id: i64, title: str },
+    Left { name: str },
+    Failed { name: str, why: AppError },
+}
+
+/// `dir` as an absolute path Pulse may watch: a visible folder inside `home`, but not `home` itself,
+/// `Library` or Marrow's own data. `FsRead.list_files` checks it again with links followed.
+pub fn watch_dir(dir: str, home: str, data_dir: str) -> str fails { AppError } {
+    let path = absolute_path(dir, home)
+    if !is_movable_path(path, home) || path == std.path.normalize(data_dir) || is_inside(path, data_dir) { fail AppError.Refused { path } }
+    path
+}
+
+/// Looks once and deals with at most one new file, so a stop never waits for more than one.
+pub fn look(mut w: Watch, home: str, preview: std.sync.Sink<str>) -> Found
+    needs { FsRead, Prism, TokenFactory, SarvamApi, DocAi, Db } fails { AppError }
+{
+    let .Some(name) = next_file(mut w)? else { return .Quiet }
+    let got: Result<Found, AppError> = try handle(std.path.join(w.dir, name), home, preview)
+    match move got {
+        .Ok(found) => { let _ = w.tries.remove(name); found }
+        .Err(why) => {
+            let tried = (w.tries.lookup(name) ?? 0) + 1
+            if is_transient(why) && tried < MAX_TRIES {
+                // Forgetting the file makes the next looks find it again.
+                let _ = w.known.remove(name)
+                w.tries.insert(name, tried)
+                return .Quiet
+            }
+            let _ = w.tries.remove(name)
+            .Failed { name, why }
+        }
+    }
+}
+
+/// The next new file that has stopped changing. Names that left the folder are forgotten, so a file
+/// downloaded again counts as new.
+priv fn next_file(mut w: Watch) -> Option<str> needs { FsRead } fails { AppError } {
+    let names = FsRead.list_files(w.dir)?
+    let known: Set<str> = Set.new()
+    let settling: Map<str, Stamp> = Map.new()
+    let ready: Option<str> = .None
+    for name in names {
+        if !w.started || w.known.contains(name) { let _ = known.insert(name.clone()); continue }
+        if is_unfinished(name) || has_control_bytes(name) { continue }
+        // Gone since the listing: the next look sorts it out.
+        let stamp = FsRead.stamp_of(std.path.join(w.dir, name)) catch { _ => continue }
+        if ready is .None && w.settling.lookup(name) == .Some(stamp) {
+            ready = .Some(name.clone())
+            let _ = known.insert(name.clone())
+        } else { settling.insert(name.clone(), stamp) }
+    }
+    w.started = true
+    w.known = move known
+    w.settling = move settling
+    ready
+}
+
+/// Hidden files, and the names browsers and Office give a file they are still writing.
+priv fn is_unfinished(name: str) -> bool {
+    if name.starts_with(".") || name.starts_with("~$") { return true }
+    let ext = extension(name)
+    ext == "crdownload" || ext == "download" || ext == "part" || ext == "partial" || ext == "tmp"
+}
+
+priv fn extension(name: str) -> str {
+    let parts = name.split(".")
+    if parts.len() < 2 { "" } else { std.text.ascii_lower_str(parts[parts.len() - 1]) }
+}
+
+/// How a file's text can be had.
+@derive(Copy, std.Eq, std.Show)
+priv enum Reader { DocumentAi, Plain, Nothing }
+
+/// The folder a file is sorted into, and how it is read. Code picks the folder, never a model.
+priv fn sort_of(name: str) -> (str, Reader) {
+    match extension(name) {
+        "pdf" => ("PDFs", .DocumentAi)
+        "png" | "jpg" | "jpeg" | "tif" | "tiff" => ("Images", .DocumentAi)
+        "heic" | "gif" | "webp" | "svg" => ("Images", .Nothing)
+        "txt" | "md" => ("Documents", .Plain)
+        "doc" | "docx" | "pages" | "rtf" | "odt" | "ppt" | "pptx" | "key" | "epub" => ("Documents", .Nothing)
+        "csv" => ("Spreadsheets", .Plain)
+        "xls" | "xlsx" | "numbers" => ("Spreadsheets", .Nothing)
+        "zip" | "tar" | "gz" | "tgz" | "7z" | "rar" => ("Archives", .Nothing)
+        "dmg" | "pkg" => ("Installers", .Nothing)
+        "mp4" | "mov" | "mkv" | "webm" => ("Videos", .Nothing)
+        "mp3" | "m4a" | "wav" | "flac" => ("Audio", .Nothing)
+        _ => ("Other", .Nothing)
+    }
+}
+
+priv const ASK: str = """
+This file just arrived and the reader has not dealt with it. If it is a message or letter that expects an answer, write that reply. Otherwise write a checklist of what the reader has to do and by when.
+"""
+
+priv fn handle(path: str, home: str, preview: std.sync.Sink<str>) -> Found
+    needs { FsRead, Prism, TokenFactory, SarvamApi, DocAi, Db } fails { AppError }
+{
+    // A file that was put back by Undo, or is still waiting, was decided on already.
+    for item in Db.list_items()? {
+        if item.source is .Pulse && item.source_path == .Some(path.clone()) && (item.status is .Undone | .Pending) { return .Quiet }
+    }
+    let name = last_part(path)
+    let (folder, reader) = sort_of(name)
+    let size = FsRead.stamp_of(path)?.size
+    let plain = if reader is .Plain && size > 0 && size <= MAX_TEXT_BYTES { std.text.from_utf8_lossy(FsRead.read_file(path)?) } else { "" }
+    let odds = Prism.triage(FileFacts { file_name: name.clone(), kind: folder.clone(), size_bytes: size, text: clipped(plain, TRIAGE_CHARS) })?
+    let route = gate(odds)
+    if route is .Snooze { return .Left { name } }
+    if route is .Auto { return .Chore { id: propose_sort(path, folder, route, odds.chore, "Pulse found $name.")? } }
+
+    let text = plain
+    if reader is .DocumentAi {
+        // A photo with no words in it is not an error: there is just nothing to draft from.
+        text = DocAi.read_document(FsRead.read_file(path)?) catch { AppError.DocFailed { .. } => "", _ => ? }
+    }
+    if text.trim().is_empty() {
+        let note = "Pulse found $name and couldn't tell what it is for."
+        return .Review { id: propose_sort(path, folder, route, odds.review, note)?, title: name }
+    }
+    // Only a nicer title depends on this, so its failure must not cost the draft.
+    let brief: Option<Brief> = (try quick_brief(text)).ok()
+    let id = draft(Ask {
+        prompt: ASK
+        note: if brief is .Some(b) { "Pulse found $name. ${b.summary}" } else { "Pulse found $name." }
+        title: if brief is .Some(b) { .Some(b.title.clone()) } else { .None }
+        source: .Pulse
+        confidence: .Some(odds.review)
+    }, .Some(Attachment { path: path.clone(), text }), home, preview)?
+    .Review { id, title: if brief is .Some(b) { b.title.clone() } else { name } }
+}
+
+/// Queues a move into `folder` beside the file and returns the item's id.
+priv fn propose_sort(path: str, folder: str, route: Route, confidence: f64, note: str) -> i64 needs { FsRead, Db } fails { AppError } {
+    let dir = std.path.parent(path) catch { _ => fail AppError.Refused { path: path.clone() } }
+    let name = last_part(path)
+    let dst = free_path(std.path.join(dir, folder), name)?
+    Db.insert_item(NewItem {
+        source: .Pulse
+        raw_input: note.clone()
+        doc_extract: .None
+        source_path: .Some(path.clone())
+        draft_title: "Sort $name into $folder"
+        draft_body: "Move `$path` to `$dst`."
+        action: .MoveFile { src: path.clone(), dst: dst.clone() }
+        prism_route: route
+        prism_confidence: .Some(confidence)
+    })?
+}
+
+priv const MAX_COPIES: u64 = 99
+
+/// `name` in `folder`, or "name 2" and so on when that is taken.
+priv fn free_path(folder: str, name: str) -> str needs { FsRead } fails { AppError } {
+    let ext = extension(name)
+    let stem = if ext.is_empty() { name.clone() } else { name[0..name.len() - ext.len() - 1].clone() }
+    for n in 1..=MAX_COPIES {
+        let path = std.path.join(folder, if n == 1 { name.clone() } else if ext.is_empty() { "$stem $n" } else { "$stem $n${name[stem.len()..name.len()]}" })
+        if FsRead.kind_of(path)? is .Nothing { return path }
+    }
+    fail AppError.AlreadyExists { path: std.path.join(folder, name) }
+}
+
+/// One line on what a look led to, or "" when there is nothing to say.
+pub fn found_line(found: Found) -> str {
+    match found {
+        .Quiet | .Chore { .. } => ""
+        .Review { title, .. } => "Pulse queued: $title"
+        .Left { name } => "Pulse left $name where it is"
+        .Failed { name, why } => "Pulse couldn't deal with $name. ${error_line(why)}"
+    }
+}

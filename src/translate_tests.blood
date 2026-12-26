@@ -1,0 +1,79 @@
+/// Languages, chunks and what a translated draft writes.
+namespace marrow
+
+priv const TEN: [str; 10] = ["hi-IN", "mr-IN", "ta-IN", "te-IN", "kn-IN", "ml-IN", "bn-IN", "gu-IN", "pa-IN", "od-IN"]
+
+test "a draft translates into each of the ten languages, whole and in order" {
+    assert LANGUAGES.len() == 11 && LANGUAGES[0].code == "en-IN"
+    for i in 0..TEN.len() { assert LANGUAGES[i + 1].code == TEN[i] }
+    provide { TranslateEcho } {
+        for code in TEN {
+            assert translate_draft("Rent", "\nPay the rent.\n", code)? == Translation { lang: code.clone(), title: "[$code] Rent", body: "\n[$code] Pay the rent.\n" }
+        }
+        // A Hindi draft is sent as Hindi. Sent as English, the live API answers in English.
+        let err: Result<Translation, AppError> = try translate_draft("x", "नमस्ते", "hi-IN")
+        assert err.is_err()
+        assert translate_draft("नमस्ते", "नमस्ते", "en-IN")?.body == "[en-IN] नमस्ते"
+    }
+}
+
+test "a request names the model and both languages, and an empty reply is refused" {
+    assert translate_request("a", "en-IN", "od-IN") == r#"{"model":"sarvam-translate:v1","mode":"formal","input":"a","source_language_code":"en-IN","target_language_code":"od-IN"}"#
+    assert decode_translation(r#"{"request_id":"x","translated_text":"नमस्ते","source_language_code":"en-IN"}"#)? == "नमस्ते"
+    for reply in ["", "{}", "{\"translated_text\":\"  \"}"] {
+        let got: Result<str, AppError> = try decode_translation(reply)
+        assert got.err() is .Some(AppError.BadReply { .. })
+    }
+}
+
+test "chunks stay under the limit, break at lines and lose nothing" {
+    assert chunks("", 5).is_empty()
+    assert chunks("ab\ncd\nef", 6) == ["ab\ncd\n", "ef"]
+    assert chunks("one two three", 8) == ["one two ", "three"]
+    assert chunks("नमस्तेनमस्ते", 6) == ["नमस्ते", "नमस्ते"]
+    let long = ""
+    for i in 0..300 { long.push("$i. **किराया** Rs. $i, pay it\n\n") }
+    let parts = chunks(long, MAX_CHUNK)
+    assert parts.len() > 3 && std.text.join(parts, "") == long
+    for part in parts {
+        let count: u64 = 0
+        for _ in part.chars() { count += 1 }
+        assert count <= MAX_CHUNK
+    }
+}
+
+test "list and heading marks the API drops are put back" {
+    assert with_markers("## A\n\n- b\n  2. c\n**d** e", "अ\n\nब\nस\n**द** ई") == "## अ\n\n- ब\n  2. स\n**द** ई"
+    assert with_markers("- a\n- b", "- अ\n* ब") == "- अ\n* ब"
+    // Lines were joined or split, so which mark belongs where is a guess.
+    assert with_markers("- a\n- b", "अ ब") == "अ ब"
+    for line in ["", "-", "-5 degrees", "2027 is near", "#tag", "3.5 lakh"] { assert marker(line) == "" }
+}
+
+test "the script says what a draft is written in" {
+    let samples = [("Rent of ₹500", "en-IN"), ("नमस्ते", "hi-IN"), ("வணக்கம்", "ta-IN"), ("నమస్కారం", "te-IN"), ("ನಮಸ್ಕಾರ", "kn-IN"), ("നമസ്കാരം", "ml-IN"), ("নমস্কার", "bn-IN"), ("નમસ્તે", "gu-IN"), ("ਸਤ ਸ੍ਰੀ ਅਕਾਲ", "pa-IN"), ("ନମସ୍କାର", "od-IN"), ("", "en-IN")]
+    for s in samples { assert written_in(s.0) == s.1 }
+}
+
+test "approving writes the language on screen, and switching back needs no new translation" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data") } {
+            let id = queued("Pay rent", Action.SaveDraft)?
+            assert !Db.choose_language(id, .Some("hi-IN"))?
+            Db.save_translation(id, Translation { lang: "hi-IN", title: "किराया दें", body: "नमस्ते" })?
+            Db.save_translation(id, Translation { lang: "ta-IN", title: "வாடகை", body: "வணக்கம்" })?
+            assert Db.get_item(id)?.translation is .Some(t) && t.lang == "ta-IN"
+            assert Db.choose_language(id, .None)?
+            assert Db.get_item(id)?.translation is .None
+            assert Db.choose_language(id, .Some("hi-IN"))?
+            assert Db.list_items()?.len() == 1
+            let op = approve(id, "/data/drafts")?
+            assert op.dst_path == "/data/drafts/1-pay-rent-hi.md"
+            assert std.sys.Fs.read_text(op.dst_path)? == "# किराया दें\n\nनमस्ते\n"
+            // A translation that arrives too late can't change what was approved.
+            let late: Result<(), AppError> = try Db.save_translation(id, Translation { lang: "ta-IN", title: "x", body: "x" })
+            assert late.err() == .Some(AppError.NotPending { id, status: .Approved })
+            assert Db.get_item(id)?.translation is .Some(t) && t.lang == "hi-IN"
+        }
+    }
+}

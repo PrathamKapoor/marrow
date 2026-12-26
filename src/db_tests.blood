@@ -40,11 +40,11 @@ test "approval marks the item and logs the undo record together" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         provide { DbLive("/data/marrow.db") } {
             let id = Db.insert_item(new_item("one", Action.SaveDraft))?
-            let undo_id = Db.begin_approval(id, SAVE_OP)?
+            let undo_id = Db.begin_approval(id, SAVE_OP, .Approved)?
             assert Db.get_item(id)?.status == Status.Approved
             assert Db.undo_entries(id)? == [UndoEntry { id: undo_id, item_id: id, op: SAVE_OP, executed_at: 0 }]
 
-            let again: Result<i64, AppError> = try Db.begin_approval(id, SAVE_OP)
+            let again: Result<i64, AppError> = try Db.begin_approval(id, SAVE_OP, .Approved)
             assert again.err() == .Some(AppError.NotPending { id, status: Status.Approved })
             assert Db.undo_entries(id)?.len() == 1
 
@@ -60,9 +60,9 @@ test "a skipped or unknown item can't be approved" {
         provide { DbLive("/data/marrow.db") } {
             let id = Db.insert_item(new_item("one", Action.SaveDraft))?
             Db.skip_item(id)?
-            let skipped: Result<i64, AppError> = try Db.begin_approval(id, SAVE_OP)
+            let skipped: Result<i64, AppError> = try Db.begin_approval(id, SAVE_OP, .Approved)
             assert skipped.err() == .Some(AppError.NotPending { id, status: Status.Skipped })
-            let missing: Result<i64, AppError> = try Db.begin_approval(99, SAVE_OP)
+            let missing: Result<i64, AppError> = try Db.begin_approval(99, SAVE_OP, .Approved)
             assert missing.err() == .Some(AppError.NotFound { id: 99 })
         }
     }
@@ -73,7 +73,7 @@ test "a store made before the newer columns opens, keeps its rows and gains each
         std.sys.Fs.make_dir_all("/data")?
         let db = bsqlite.Database.open_rw("/data/marrow.db")?
         defer bsqlite.Database.close(move db)
-        let _ = db.exec(SCHEMA.replace(",\n  source_path TEXT,\n  decided_at INTEGER", ""))?
+        let _ = db.exec(SCHEMA.replace(",\n  source_path TEXT,\n  decided_at INTEGER,\n  draft_lang TEXT", ""))?
         let _ = db.exec("INSERT INTO items (source, raw_input, draft_title, draft_body, action_type, action_payload, created_at) VALUES ('capture','old','Old','Body','save_draft','{}',5)")?
         provide { DbLive("/data/marrow.db") } {
             assert Db.get_item(1)?.source_path is .None
@@ -91,7 +91,7 @@ test "activity lists decisions by when they were made, with the file change" {
             std.sys.Clock.Test.advance(std.time.seconds(10))
             Db.skip_item(3)?
             std.sys.Clock.Test.advance(std.time.seconds(10))
-            let _ = Db.begin_approval(1, SAVE_OP)?
+            let _ = Db.begin_approval(1, SAVE_OP, .Approved)?
             let done = Db.list_activity()?
             assert done.len() == 2
             assert done[0].item.id == 1 && done[0].op == .Some(SAVE_OP) && done[0].decided_at == .Some(20)

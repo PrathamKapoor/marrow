@@ -1,0 +1,78 @@
+/// Sarvam Prism client: calibrated odds on what to do with a new file, and the gate that reads them.
+namespace marrow
+
+priv const DECISION_URL: str = "https://api.sarvam.ai/v2/systemone"
+priv const PRISM_MODEL: str = "sarvam-prism"
+
+/// What Prism is told about a file. `text` is empty unless the file could be read without a paid call.
+@derive(std.Json)
+pub struct FileFacts { pub file_name: str, pub kind: str, pub size_bytes: u64, pub text: str }
+
+/// Prism's odds, each from 0 to 1. The first three add up to 1.
+@derive(Copy, std.Eq, std.Show)
+pub struct Verdict { pub chore: f64, pub review: f64, pub ignore: f64, pub matters: f64 }
+
+/// The app's whole reach into Prism. It answers with odds and never with text.
+pub shareable service Prism {
+    fn triage(facts: FileFacts) -> Verdict fails { AppError };
+}
+
+pub layer PrismLive(key: str): Prism needs { http.Client } {
+    fn triage(facts: FileFacts) -> Verdict fails { AppError } {
+        decode_verdict(send_for_text(json_post(key, DECISION_URL, triage_request(facts)?)?)?)?
+    }
+}
+
+/// How sure Prism must be that a file is a chore before Marrow moves it unasked.
+pub const AUTO_MIN: f64 = 0.9
+/// The most chance that it carries a deadline, a payment or a request that an unasked move may have.
+priv const MATTERS_MAX: f64 = 0.2
+priv const IGNORE_MIN: f64 = 0.9
+
+/// Anything that isn't clearly a chore or clearly noise goes to the person.
+pub fn gate(v: Verdict) -> Route {
+    if v.chore >= AUTO_MIN && v.matters <= MATTERS_MAX { return .Auto }
+    if v.ignore >= IGNORE_MIN && v.matters <= MATTERS_MAX { return .Snooze }
+    .Review
+}
+
+priv const QUESTIONS: str = """
+{"route":{"type":"choice","instructions":"A file just landed in the person's downloads folder. What should a careful assistant do with it?","criteria":{
+"chore":"Put it away in a folder. It is an app installer, a disk image, an archive, a screenshot, wallpaper, photo, song, video, font, research paper or data export, with nothing in its name about money, forms or people waiting.",
+"review":"Show it to the person. Its name says it is a bill, invoice, notice, circular, letter, form, contract, ticket, result or message, or says too little to know what it is.",
+"ignore":"Leave it where it is. It is an unfinished download or a temporary system file."}},
+"matters":{"type":"noul","instructions":"Could this file carry a deadline, a payment, or a request the person has to answer?"}}
+"""
+
+@derive(std.Json)
+priv struct DecisionRequest { model: str, state: FileFacts, questions: std.json.Value }
+
+priv fn triage_request(facts: FileFacts) -> str fails { AppError } {
+    let questions = std.json.Value.parse(QUESTIONS) catch { _ => fail AppError.BadReply { detail: "invalid questions" } }
+    std.json.encode(DecisionRequest { model: PRISM_MODEL, state: facts.clone(), questions: move questions })
+}
+
+@derive(std.Json)
+priv struct RouteOdds { chore: f64, review: f64, ignore: f64 }
+
+@derive(std.Json)
+priv struct RouteAnswer { probabilities: RouteOdds }
+
+@derive(std.Json)
+priv struct YesNoAnswer { noul: f64 }
+
+@derive(std.Json)
+priv struct Answers { route: RouteAnswer, matters: YesNoAnswer }
+
+@derive(std.Json)
+priv struct DecisionReply { answers: Answers }
+
+pub fn decode_verdict(reply: str) -> Verdict fails { AppError } {
+    let got = std.json.decode<DecisionReply>(reply) catch { e => fail bad_reply(e) }
+    let odds = got.answers.route.probabilities
+    let v = Verdict { chore: odds.chore, review: odds.review, ignore: odds.ignore, matters: got.answers.matters.noul }
+    for p in [v.chore, v.review, v.ignore, v.matters] {
+        if !(p >= 0.0 && p <= 1.0) { fail AppError.BadReply { detail: "odds outside 0 to 1" } }
+    }
+    v
+}

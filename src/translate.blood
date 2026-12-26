@@ -1,0 +1,158 @@
+/// Sarvam Translate client: a draft in English or one of ten Indian languages.
+namespace marrow
+
+priv const TRANSLATE_URL: str = "https://api.sarvam.ai/translate"
+/// Keeps Markdown and formal tone. `mayura:v1` takes half as much text per call.
+priv const TRANSLATE_MODEL: str = "sarvam-translate:v1"
+/// The API takes 2000 characters per call.
+priv const MAX_CHUNK: u64 = 1800
+
+pub struct Language { pub code: str, pub label: str, pub name: str }
+
+/// Odia is "od-IN" here. The API refuses "or-IN", which some other Sarvam APIs use.
+pub const LANGUAGES: [Language; 11] = [
+    Language { code: "en-IN", label: "EN", name: "English" },
+    Language { code: "hi-IN", label: "HI", name: "Hindi" },
+    Language { code: "mr-IN", label: "MR", name: "Marathi" },
+    Language { code: "ta-IN", label: "TA", name: "Tamil" },
+    Language { code: "te-IN", label: "TE", name: "Telugu" },
+    Language { code: "kn-IN", label: "KN", name: "Kannada" },
+    Language { code: "ml-IN", label: "ML", name: "Malayalam" },
+    Language { code: "bn-IN", label: "BN", name: "Bengali" },
+    Language { code: "gu-IN", label: "GU", name: "Gujarati" },
+    Language { code: "pa-IN", label: "PA", name: "Punjabi" },
+    Language { code: "od-IN", label: "OR", name: "Odia" },
+]
+
+pub fn language_name(code: str) -> str {
+    for l in LANGUAGES { if l.code == code { return l.name.clone() } }
+    code.clone()
+}
+
+pub shareable service Translate {
+    /// One call. `text` is at most `MAX_CHUNK` characters.
+    fn translate(text: str, from_code: str, to_code: str) -> str fails { AppError };
+}
+
+pub layer TranslateLive(key: str): Translate needs { http.Client } {
+    fn translate(text: str, from_code: str, to_code: str) -> str fails { AppError } {
+        decode_translation(send_for_text(json_post(key, TRANSLATE_URL, translate_request(text, from_code, to_code))?)?)?
+    }
+}
+
+@derive(std.Json)
+priv struct TranslateRequest { model: str, mode: str, input: str, source_language_code: str, target_language_code: str }
+
+priv fn translate_request(text: str, from_code: str, to_code: str) -> str {
+    std.json.encode(TranslateRequest {
+        model: TRANSLATE_MODEL
+        mode: "formal"
+        input: text.clone()
+        source_language_code: from_code.clone()
+        target_language_code: to_code.clone()
+    })
+}
+
+@derive(std.Json)
+priv struct TranslateReply { translated_text: str }
+
+pub fn decode_translation(reply: str) -> str fails { AppError } {
+    let got = std.json.decode<TranslateReply>(reply) catch { e => fail bad_reply(e) }
+    let text = got.translated_text.trim()
+    if text.is_empty() { fail AppError.BadReply { detail: "empty translation" } }
+    text
+}
+
+/// A whole draft in `to_code`, chunk by chunk.
+pub fn translate_draft(title: str, body: str, to_code: str) -> Translation needs { Translate } fails { AppError } {
+    // Taken from the text, because a wrong source language comes back as English without an error.
+    let from_code = written_in(body)
+    let out = ""
+    for chunk in chunks(body, MAX_CHUNK) {
+        let core = chunk.trim()
+        if core.is_empty() { out.push(chunk); continue }
+        // The API trims its reply, so the space around each chunk is put back here.
+        let start = chunk.find(core) ?? 0
+        out.push(chunk[0..start])
+        out.push(with_markers(core, Translate.translate(core, from_code, to_code)?))
+        out.push(chunk[start + core.len()..chunk.len()])
+    }
+    Translation { lang: to_code.clone(), title: Translate.translate(clipped(title, MAX_CHUNK - 1), written_in(title), to_code)?, body: out }
+}
+
+/// `after` with the list and heading marks of `before` put back. The API sometimes drops them, which
+/// turns a checklist into one paragraph. Lines are paired by order, so a different count is left alone.
+priv fn with_markers(before: str, after: str) -> str {
+    let marks: Vec<str> = []
+    for line in before.split("\n") { if !line.trim().is_empty() { marks.push(marker(line)) } }
+    let count: u64 = 0
+    for line in after.split("\n") { if !line.trim().is_empty() { count += 1 } }
+    if count != marks.len() { return after.clone() }
+    let lines: Vec<str> = []
+    let at: u64 = 0
+    for line in after.split("\n") {
+        if line.trim().is_empty() { lines.push(""); continue }
+        lines.push(if marker(line).is_empty() { "${marks[at]}${line.trim()}" } else { line.clone() })
+        at += 1
+    }
+    std.text.join(lines, "\n")
+}
+
+/// The Markdown mark `line` starts with, with the spaces around it: "- ", "2. ", "## " or "".
+priv fn marker(line: str) -> str {
+    let i: u64 = 0
+    while i < line.len() && line.byte(i) == ' ' { i += 1 }
+    let start = i
+    while i < line.len() && line.byte(i) >= '0' && line.byte(i) <= '9' { i += 1 }
+    if i > start {
+        if i < line.len() && (line.byte(i) == '.' || line.byte(i) == ')') { i += 1 } else { return "" }
+    } else {
+        while i < line.len() && line.byte(i) == '#' { i += 1 }
+        if i == start && i < line.len() && (line.byte(i) == '-' || line.byte(i) == '*' || line.byte(i) == '+' || line.byte(i) == '>') { i += 1 }
+    }
+    if i == start || i >= line.len() || line.byte(i) != ' ' { return "" }
+    line[0..i + 1].clone()
+}
+
+/// `text` cut into pieces of at most `max` characters, at line ends where it can. Together they are `text`.
+pub fn chunks(text: str, max: u64) -> Vec<str> {
+    let parts: Vec<str> = []
+    let start: u64 = 0
+    while start < text.len() {
+        // Where the piece ends if nothing better turns up, and after its last space and line end.
+        let (end, count) = (start, 0u64)
+        let (after_space, after_line) = (start, start)
+        for c in text[start..text.len()].chars() {
+            if count == max { break }
+            end += scalar_len(c)
+            count += 1
+            if c == 32 { after_space = end }
+            if c == 10 { after_line = end }
+        }
+        if end < text.len() {
+            if after_line > start { end = after_line } else if after_space > start { end = after_space }
+        }
+        parts.push(text[start..end].clone())
+        start = end
+    }
+    parts
+}
+
+priv fn scalar_len(c: u32) -> u64 { if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 } }
+
+/// Every Indian script here has its own block of 128 characters, in this order from U+0900.
+/// Devanagari counts as Hindi: Marathi shares it, and the letters alone can't tell them apart.
+priv const SCRIPTS: [str; 9] = ["hi-IN", "bn-IN", "pa-IN", "gu-IN", "od-IN", "ta-IN", "te-IN", "kn-IN", "ml-IN"]
+
+/// The language most of `text`'s letters belong to. Latin letters count as English.
+pub fn written_in(text: str) -> str {
+    let latin: u64 = 0
+    let counts: Vec<u64> = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for c in text.chars() {
+        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { latin += 1 }
+        if c >= 0x0900 && c < 0x0D80 { counts[((c - 0x0900) / 128).to_u64()] += 1 }
+    }
+    let (best, most) = ("en-IN", latin)
+    for i in 0..counts.len() { if counts[i] > most { best = SCRIPTS[i].clone(); most = counts[i] } }
+    best
+}

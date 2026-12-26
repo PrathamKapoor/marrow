@@ -173,6 +173,8 @@ test "with a document attached, only that file can be moved" {
 priv layer ProbeAnyFile: FsRead {
     fn kind_of(_asked: str) -> PathKind fails { AppError } { PathKind.File }
     fn read_file(_asked: str) -> Vec<u8> fails { AppError } { std.bytes.of_str("pdf") }
+    fn list_files(_dir: str) -> Vec<str> fails { AppError } { [] }
+    fn stamp_of(path: str) -> Stamp fails { AppError } { fail AppError.Missing { path: path.clone() } }
 }
 
 test "a missing, empty, unreadable or off-limits file is never uploaded and queues nothing" {

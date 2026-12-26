@@ -39,3 +39,9 @@ test "dates the draft lost come back from the document, once and in order" {
     let letter = "Dear Secretary,\n\nI will attend on 17 January 2027."
     assert check_dates(letter, document) == letter
 }
+
+test "a dated list that came without numbers gets them, and nothing else does" {
+    let bare = "From the notice.\n\n8 May 2027: Pay\n2 May 2027: Return the form\nReply to the office"
+    assert check_dates(bare, "") == "From the notice.\n\n1. 2 May 2027: Return the form\n2. 8 May 2027: Pay\n3. Reply to the office"
+    for same in ["Dear Asha,\n\n9 May 2027 suits me and the rest of the family: thank you.", "- 9 May 2027: Pay", "From the notice.\n1. Pay\n9 May 2027: b"] { assert check_dates(same, "") == same }
+}

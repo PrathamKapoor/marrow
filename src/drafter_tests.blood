@@ -20,9 +20,14 @@ priv layer DbStub: Db {
     fn list_items() -> Vec<Item> fails { AppError } { [] }
     fn list_activity() -> Vec<Activity> fails { AppError } { [] }
     fn skip_item(id: i64) fails { AppError } { fail AppError.NotFound { id } }
-    fn begin_approval(id: i64, _op: FileOp) -> i64 fails { AppError } { fail AppError.NotFound { id } }
+    fn begin_approval(id: i64, _op: FileOp, _done: Status) -> i64 fails { AppError } { fail AppError.NotFound { id } }
     fn cancel_approval(id: i64, _undo_id: i64) fails { AppError } { fail AppError.NotFound { id } }
     fn undo_entries(_item_id: i64) -> Vec<UndoEntry> fails { AppError } { [] }
+    fn begin_undo(id: i64, _op: FileOp) -> i64 fails { AppError } { fail AppError.NotFound { id } }
+    fn cancel_undo(_undo_id: i64) fails { AppError } {}
+    fn finish_undo(id: i64) fails { AppError } { fail AppError.NotFound { id } }
+    fn save_translation(id: i64, _t: Translation) fails { AppError } { fail AppError.NotFound { id } }
+    fn choose_language(id: i64, _lang: Option<str>) -> bool fails { AppError } { fail AppError.NotFound { id } }
 }
 
 /// Says one regular file exists and nothing else does.
@@ -31,6 +36,8 @@ priv layer OneFile(path: str): FsRead {
     fn read_file(asked: str) -> Vec<u8> fails { AppError } {
         if asked == path { std.bytes.of_str("pdf") } else { fail AppError.Missing { path: asked.clone() } }
     }
+    fn list_files(_dir: str) -> Vec<str> fails { AppError } { [] }
+    fn stamp_of(path: str) -> Stamp fails { AppError } { fail AppError.Missing { path: path.clone() } }
 }
 
 /// A capture with no file, where using Document AI at all is a failure.
@@ -41,7 +48,8 @@ priv fn capture_quietly(prompt: str) -> Result<i64, AppError> needs { FsRead, Sa
 priv fn capture_with(prompt: str, file: Option<str>) -> Result<i64, AppError> needs { FsRead, SarvamApi, DocAi, Db } {
     let pieces = std.sync.Channel.new<str>(0)
     let preview = pieces.sink()
-    let got: Result<i64, AppError> = try capture(prompt, file, HOME, preview)
+    // Only the Fast switch may reach the Token Factory.
+    let got: Result<i64, AppError> = provide { TokenFactoryRejects(500) } { try capture(prompt, file, HOME, preview) }
     std.sync.Sink.release(move preview)
     std.sync.Channel.release(move pieces)
     got
@@ -131,6 +139,8 @@ priv layer ProbeTrap(file: str, folder: str): FsRead {
         fail AppError.Io { path: asked.clone(), detail: "probed" }
     }
     fn read_file(asked: str) -> Vec<u8> fails { AppError } { fail AppError.Io { path: asked.clone(), detail: "read" } }
+    fn list_files(_dir: str) -> Vec<str> fails { AppError } { [] }
+    fn stamp_of(path: str) -> Stamp fails { AppError } { fail AppError.Missing { path: path.clone() } }
 }
 
 test "a folder src is Refused, and a protected dst is Refused without being probed" {

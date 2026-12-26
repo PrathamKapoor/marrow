@@ -1,0 +1,35 @@
+/// The gate between "done for you" and "ask me first".
+namespace marrow
+
+/// A recorded reply with its odds replaced.
+priv fn odds_reply(chore: str, review: str, ignore: str, matters: str) -> str {
+    r#"{"model":"sarvam-prism","answers":{"route":{"type":"choice","choice":"chore","confidence":0.9,"probabilities":{"chore":CHORE,"review":REVIEW,"ignore":IGNORE}},"matters":{"type":"noul","noul":MATTERS}},"usage":{"input_tokens":119,"output_tokens":0}}"#
+        .replace("CHORE", chore).replace("REVIEW", review).replace("IGNORE", ignore).replace("MATTERS", matters)
+}
+
+test "only a sure chore that asks for nothing runs unasked" {
+    let v = Verdict { chore: 0.96, review: 0.02, ignore: 0.02, matters: 0.04 }
+    assert gate(v) == Route.Auto
+    assert gate(Verdict { chore: 0.89, ..v }) == Route.Review
+    assert gate(Verdict { matters: 0.21, ..v }) == Route.Review
+    assert gate(Verdict { chore: 0.02, review: 0.96, ..v }) == Route.Review
+    assert gate(Verdict { chore: 0.02, ignore: 0.96, ..v }) == Route.Snooze
+    assert gate(Verdict { chore: 0.02, ignore: 0.96, matters: 0.5, ..v }) == Route.Review
+}
+
+test "a Prism reply is read by option name, and nonsense is refused" {
+    provide { PrismMock(odds_reply("0.96", "0.03", "0.01", "0.04")) } {
+        let v = Prism.triage(FileFacts { file_name: "a.zip", kind: "Archives", size_bytes: 1, text: "" })?
+        assert v == Verdict { chore: 0.96, review: 0.03, ignore: 0.01, matters: 0.04 }
+    }
+    for reply in ["", "{}", "{\"answers\":{}}", odds_reply("1.5", "0", "0", "0"), odds_reply("0.9", "0", "0", "-1")] {
+        let got: Result<Verdict, AppError> = try decode_verdict(reply)
+        assert got.err() is .Some(AppError.BadReply { .. })
+    }
+}
+
+test "a Prism request carries the file as data, with both questions" {
+    let body = triage_request(FileFacts { file_name: "a \"b\".pdf", kind: "PDFs", size_bytes: 12, text: "" })?
+    assert body.starts_with("{\"model\":\"sarvam-prism\",\"state\":{\"file_name\":\"a \\\"b\\\".pdf\"")
+    assert body.contains("\"type\":\"choice\"") && body.contains("\"type\":\"noul\"")
+}

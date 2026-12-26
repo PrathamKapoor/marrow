@@ -18,3 +18,51 @@ pub layer SarvamRejects(status: u16): SarvamApi {
     fn complete(_body: str) -> str fails { AppError } { fail status_error(status, "denied") }
     fn stream(_body: str, _preview: std.sync.Sink<str>) -> str fails { AppError } { fail status_error(status, "denied") }
 }
+
+/// A Token Factory whose model is called "fast-model", answering the way `SarvamMock` does.
+pub layer TokenFactoryMock(reply: str, events: Vec<str>): TokenFactory {
+    fn model() -> str { "fast-model" }
+    fn complete(body: str) -> str fails { AppError } {
+        if !body.contains("\"model\":\"fast-model\"") { fail AppError.BadReply { detail: "asked for another model" } }
+        decode_reply(reply)?
+    }
+    fn stream(body: str, preview: std.sync.Sink<str>) -> str fails { AppError } {
+        if !body.contains("\"model\":\"fast-model\"") { fail AppError.BadReply { detail: "asked for another model" } }
+        let collected = StreamText {}
+        for data in events {
+            if collected.push(data)? is .Some(piece) { let _ = preview.send(piece.clone()) }
+        }
+        collected.finish()?
+    }
+}
+
+pub layer TokenFactoryRejects(status: u16): TokenFactory {
+    fn model() -> str { "fast-model" }
+    fn complete(_body: str) -> str fails { AppError } { fail status_error(status, "denied") }
+    fn stream(_body: str, _preview: std.sync.Sink<str>) -> str fails { AppError } { fail status_error(status, "denied") }
+}
+
+/// Answers every file with the raw reply JSON.
+pub layer PrismMock(reply: str): Prism {
+    fn triage(_facts: FileFacts) -> Verdict fails { AppError } { decode_verdict(reply)? }
+}
+
+pub layer PrismFails(why: AppError): Prism {
+    fn triage(_facts: FileFacts) -> Verdict fails { AppError } { fail why.clone() }
+}
+
+/// "Translates" by putting the target code before the text, and refuses what the live API refuses.
+pub layer TranslateEcho: Translate {
+    fn translate(text: str, from_code: str, to_code: str) -> str fails { AppError } {
+        for code in [from_code.clone(), to_code.clone()] {
+            let known: Vec<str> = ["en-IN", "hi-IN", "mr-IN", "ta-IN", "te-IN", "kn-IN", "ml-IN", "bn-IN", "gu-IN", "pa-IN", "od-IN"]
+            if !known.contains(code) {
+                fail status_error(400, "language $code")
+            }
+        }
+        let count: u64 = 0
+        for _ in text.chars() { count += 1 }
+        if from_code == to_code || count > 2000 || text.trim() != text { fail status_error(400, "bad input") }
+        "[$to_code] $text"
+    }
+}

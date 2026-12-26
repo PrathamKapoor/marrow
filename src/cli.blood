@@ -1,7 +1,7 @@
 /// Command-line parsing, kept apart from `main` so it can be tested without a host.
 namespace marrow
 
-pub const USAGE: str = "usage: marrow [ui] | capture [--file <path>] \"<prompt>\" | list | approve <id> | skip <id>"
+pub const USAGE: str = "usage: marrow [ui] | capture [--file <path>] \"<prompt>\" | pulse --dir <path> | list | approve <id> | skip <id> | undo <id>"
 
 @derive(std.Eq, std.Show)
 pub enum Command {
@@ -10,6 +10,8 @@ pub enum Command {
     List,
     Approve { id: i64 },
     Skip { id: i64 },
+    Undo { id: i64 },
+    Pulse { dir: str },
 }
 
 /// `None` means the arguments don't form a command, so the caller prints `USAGE`.
@@ -19,11 +21,13 @@ pub fn parse_command(args: [str]) -> Option<Command> {
     if args.len() == 4 && args[0] == "capture" && args[1] == "--file" && !args[2].is_empty() {
         return capture_command(args[3], .Some(args[2].clone()))
     }
+    if args.len() == 3 && args[0] == "pulse" && args[1] == "--dir" && !args[2].is_empty() { return .Some(Command.Pulse { dir: args[2].clone() }) }
     if args.len() != 2 { return .None }
     match args[0] {
         "capture" => capture_command(args[1], .None)
         "approve" => parse_id(args[1]).map { move id => Command.Approve { id } }
         "skip" => parse_id(args[1]).map { move id => Command.Skip { id } }
+        "undo" => parse_id(args[1]).map { move id => Command.Undo { id } }
         _ => .None
     }
 }
@@ -43,7 +47,7 @@ priv fn parse_id(text: str) -> Option<i64> {
 /// `capture` for a `fork`: a sink can't move into a task, so this makes its own and closes
 /// `pieces` when done, which ends the reader's loop.
 priv fn capture_into(prompt: str, file: Option<str>, home: str, pieces: std.sync.Channel<str>) -> i64
-    needs { FsRead, SarvamApi, DocAi, Db } fails { AppError }
+    needs { FsRead, SarvamApi, TokenFactory, DocAi, Db } fails { AppError }
 {
     let preview = pieces.sink()
     defer std.sync.Sink.release(move preview)
@@ -51,7 +55,7 @@ priv fn capture_into(prompt: str, file: Option<str>, home: str, pieces: std.sync
 }
 
 pub fn run_capture(prompt: str, file: Option<str>, home: str) -> u8
-    needs { FsRead, SarvamApi, DocAi, Db, std.sys.Stdio, std.tasks.Tasks }
+    needs { FsRead, SarvamApi, TokenFactory, DocAi, Db, std.sys.Stdio, std.tasks.Tasks }
 {
     let pieces = std.sync.Channel.new<str>(0)
     defer std.sync.Channel.release(move pieces)
@@ -93,6 +97,50 @@ pub fn run_approve(id: i64, drafts_dir: str) -> u8 needs { FsWrite, Db, std.sys.
         say("Approved #$id: ${op.dst_path}\n")?
         0
     } catch { e => report(std.text.show(e)) }
+}
+
+pub fn run_undo(id: i64) -> u8 needs { FsWrite, Db, std.sys.Stdio } {
+    try {
+        let op = undo(id)?
+        say("Undone #$id: back at ${op.dst_path}\n")?
+        0
+    } catch { e => report(std.text.show(e)) }
+}
+
+/// Watches `dir` until the process is stopped or the folder can't be read. A stop at any moment is
+/// safe: the executor logs each move before making it.
+pub fn run_pulse(dir: str, home: str) -> u8
+    needs { FsRead, FsWrite, Prism, TokenFactory, SarvamApi, DocAi, Db, std.sys.Stdio, std.sys.Clock }
+{
+    let unread = std.sync.Channel.new<str>(1)
+    unread.close()
+    defer std.sync.Channel.release(move unread)
+    let preview = unread.sink()
+    defer std.sync.Sink.release(move preview)
+    let w = Watch { dir: dir.clone() }
+    let line = "Watching $dir. Files already there are left alone. Press Control-C to stop."
+    loop {
+        if !line.is_empty() { say("$line\n") catch { e => return report(std.text.show(e)) } }
+        line = pulse_step(mut w, home, preview) catch { e => return report(std.text.show(e)) }
+        std.time.sleep(std.time.seconds(PULSE_SECONDS))
+    }
+}
+
+/// One look, with its chore carried out; returns the line to print.
+pub fn pulse_step(mut w: Watch, home: str, preview: std.sync.Sink<str>) -> str
+    needs { FsRead, FsWrite, Prism, TokenFactory, SarvamApi, DocAi, Db } fails { AppError }
+{
+    let found = look(mut w, home, preview)?
+    let .Chore { id } = found else { return found_line(found) }
+    chore_line(id, try run_auto(id))
+}
+
+/// What to say about a chore that was run. One that failed is still in the queue.
+pub fn chore_line(id: i64, result: Result<FileOp, AppError>) -> str {
+    match result {
+        .Ok(op) => "Pulse moved ${last_part(op.src_path)} to ${op.dst_path} (#$id)"
+        .Err(e) => "Pulse left #$id for you to decide. ${error_line(e)}"
+    }
 }
 
 pub fn run_skip(id: i64) -> u8 needs { Db, std.sys.Stdio } {

@@ -2,9 +2,7 @@
 namespace marrow
 
 pub const CHAT_URL: str = "https://api.sarvam.ai/v2/chat/completions"
-priv const MODEL: str = "sarvam-105b"
-/// "none" turns reasoning off. `null` leaves it on, which costs seconds and tokens.
-priv const REASONING_EFFORT: str = "none"
+pub const MODEL_105B: str = "sarvam-105b"
 priv const MAX_TOKENS: u64 = 4096
 
 /// The app's whole reach into Sarvam: one request in, text out.
@@ -17,6 +15,10 @@ pub shareable service SarvamApi {
 }
 
 // --- Requests ---
+
+/// "none" turns reasoning off. `null` leaves it on, which costs seconds and tokens. GLM and Kimi
+/// always think and answer "none" with a 400, so they get the least they take.
+priv fn least_effort(model: str) -> str { if model.starts_with("glm") || model.starts_with("kimi") { "low" } else { "none" } }
 
 @derive(std.Json)
 priv struct Message { role: str, content: str }
@@ -50,11 +52,11 @@ priv fn messages(system: str, user: str) -> Vec<Message> {
 }
 
 /// Request whose reply must match `schema`, a JSON Schema.
-pub fn json_request(system: str, user: str, name: str, schema: str) -> str fails { AppError } {
+pub fn json_request(model: str, system: str, user: str, name: str, schema: str) -> str fails { AppError } {
     let parsed = std.json.Value.parse(schema) catch { _ => fail AppError.BadReply { detail: "invalid schema $name" } }
     std.json.encode(JsonRequest {
-        model: MODEL,
-        reasoning_effort: REASONING_EFFORT,
+        model: model.clone(),
+        reasoning_effort: least_effort(model),
         max_tokens: MAX_TOKENS,
         messages: messages(system, user),
         response_format: ResponseFormat {
@@ -64,10 +66,10 @@ pub fn json_request(system: str, user: str, name: str, schema: str) -> str fails
     })
 }
 
-pub fn stream_request(system: str, user: str) -> str {
+pub fn stream_request(model: str, system: str, user: str) -> str {
     std.json.encode(StreamRequest {
-        model: MODEL,
-        reasoning_effort: REASONING_EFFORT,
+        model: model.clone(),
+        reasoning_effort: least_effort(model),
         max_tokens: MAX_TOKENS,
         stream: true,
         messages: messages(system, user),
@@ -163,7 +165,7 @@ pub fn StreamText.finish(s: StreamText) -> str fails { AppError } {
 pub layer SarvamLive(key: str): SarvamApi
     needs { http.Client, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
 {
-    fn complete(body: str) -> str fails { AppError } { decode_reply(send_for_text(chat_request(key, body)?)?)? }
+    fn complete(body: str) -> str fails { AppError } { decode_reply(send_for_text(json_post(key, CHAT_URL, body)?)?)? }
     fn stream(body: str, preview: std.sync.Sink<str>) -> str fails { AppError } {
         // `http.Tls` isn't shareable between tasks, so each call makes its own.
         provide { http.tls.Live } { stream_chat(key, body, preview)? }
@@ -189,8 +191,8 @@ priv fn with_key(move req: http.ClientRequest, key: str) -> http.ClientRequest f
     }
 }
 
-priv fn chat_request(key: str, body: str) -> http.ClientRequest fails { AppError } {
-    with_key(http.ClientRequest.post(CHAT_URL).with_json_body(body), key)?
+priv fn json_post(key: str, url: str, body: str) -> http.ClientRequest fails { AppError } {
+    with_key(http.ClientRequest.post(url).with_json_body(body), key)?
 }
 
 /// Sends `req` and returns the body of a 2xx reply; any other status is a typed failure.
@@ -201,7 +203,7 @@ priv fn send_for_text(req: http.ClientRequest) -> str needs { http.Client } fail
 priv fn stream_chat(key: str, body: str, preview: std.sync.Sink<str>) -> str
     needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { AppError }
 {
-    let req = chat_request(key, body)?.with_timeout(http.ClientTimeout.streaming())
+    let req = json_post(key, CHAT_URL, body)?.with_timeout(http.ClientTimeout.streaming())
     let s = http.HttpStream.open(req, http.StreamConfig.default()) catch { e => fail client_error(move e) }
     defer http.HttpStream.close(move s)
     if !s.is_ok() {

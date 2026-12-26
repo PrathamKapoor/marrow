@@ -3,8 +3,10 @@
 /// A worker task does all network calls, so the window never waits on one.
 namespace marrow
 
-/// Runs captures until `jobs` is closed. The sinks are made here because one can't move into a task.
-pub fn serve(jobs: std.sync.Channel<Job>, events: std.sync.Channel<JobEvent>, home: str) needs { FsRead, SarvamApi, DocAi, Db } {
+/// Does work until `jobs` is closed. The sinks are made here because one can't move into a task.
+pub fn serve(jobs: std.sync.Channel<Work>, events: std.sync.Channel<JobEvent>, home: str)
+    needs { FsRead, SarvamApi, TokenFactory, Prism, Translate, DocAi, Db }
+{
     let out = events.sink()
     defer std.sync.Sink.release(move out)
     // The window shows stages, not the text as it arrives, so the preview goes nowhere.
@@ -14,35 +16,52 @@ pub fn serve(jobs: std.sync.Channel<Job>, events: std.sync.Channel<JobEvent>, ho
     let preview = unread.sink()
     defer std.sync.Sink.release(move preview)
     loop {
-        let job = jobs.recv() catch { std.sync.ChannelClosed {} => return }
-        let ended = try {
-            let attached: Option<Attachment> = .None
-            if job.file is .Some(path) {
-                let _ = out.send(JobEvent.Reading)
-                attached = .Some(read_attachment(path, home)?)
+        let work = jobs.recv() catch { std.sync.ChannelClosed {} => return }
+        let _ = out.send(match move work {
+            .Capture(job) => run_capture_job(job, out, home, preview)
+            .Translate { id, title, body, lang } => JobEvent.Translated { id, result: try translate_draft(title, body, lang) }
+            .Look(watch) => {
+                let result: Result<Found, AppError> = try look(mut watch, home, preview)
+                JobEvent.Looked { watch: move watch, result: move result }
             }
-            let _ = out.send(JobEvent.Drafting)
-            JobEvent.Queued { id: draft(job.prompt, attached, home, preview)? }
-        } catch { e => JobEvent.Failed { problem: error_line(e) } }
-        let _ = out.send(move ended)
+        })
     }
+}
+
+priv fn run_capture_job(job: Job, out: std.sync.Sink<JobEvent>, home: str, preview: std.sync.Sink<str>) -> JobEvent
+    needs { FsRead, SarvamApi, TokenFactory, DocAi, Db }
+{
+    try {
+        let attached: Option<Attachment> = .None
+        if job.file is .Some(path) {
+            let _ = out.send(JobEvent.Reading)
+            attached = .Some(read_attachment(path, home)?)
+        }
+        let _ = out.send(JobEvent.Drafting)
+        JobEvent.Queued { id: draft(Ask { prompt: job.prompt.clone(), note: job.prompt.clone(), fast: job.fast }, attached, home, preview)? }
+    } catch { e => JobEvent.Failed { problem: error_line(e) } }
 }
 
 /// Opens the window and returns its exit status. A capture still running when the window closes is
 /// finished first, so its draft isn't lost.
 pub fn run_window(move settings: Settings) -> u8
-    needs { FsRead, FsWrite, SarvamApi, DocAi, Db, std.sys.Clock, std.tasks.Tasks, ui.WindowHost }
+    needs { FsRead, FsWrite, SarvamApi, TokenFactory, Prism, Translate, DocAi, Db, std.sys.Clock, std.tasks.Tasks, ui.WindowHost }
 {
-    let jobs = std.sync.Channel.new<Job>(1)
-    let events = std.sync.Channel.new<JobEvent>(4)
+    let jobs = std.sync.Channel.new<Work>(WORKERS)
+    let events = std.sync.Channel.new<JobEvent>(8)
     let home = settings.home.clone()
     let state = open_state(move settings)
     let status = scope {
-        let worker = fork { serve(jobs, events, home) }
+        // One for each kind of work, so a long document never holds up a translation.
+        let drafting = fork { serve(jobs, events, home) }
+        let translating = fork { serve(jobs, events, home) }
+        let looking = fork { serve(jobs, events, home) }
         let code = show_window(mut state, jobs, events)
         jobs.close()
         events.close()
-        std.tasks.Task.join_ok(move worker)
+        std.tasks.Task.join_ok(move drafting)
+        std.tasks.Task.join_ok(move translating)
+        std.tasks.Task.join_ok(move looking)
         code
     }
     std.sync.Channel.release(move jobs)
@@ -54,7 +73,7 @@ priv const TICK_SECONDS: i64 = 30
 priv const OPEN_FAILED: u8 = 2
 
 /// `ui.app.run` with a smallest window size, which it has no argument for.
-priv fn show_window(mut state: State, jobs: std.sync.Channel<Job>, events: std.sync.Channel<JobEvent>) -> u8
+priv fn show_window(mut state: State, jobs: std.sync.Channel<Work>, events: std.sync.Channel<JobEvent>) -> u8
     needs { FsWrite, Db, std.sys.Clock, ui.WindowHost }
 {
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
@@ -62,7 +81,7 @@ priv fn show_window(mut state: State, jobs: std.sync.Channel<Job>, events: std.s
     let opened = false
     while runner.next(
         mut state,
-        { _s, mut shell =>
+        { s, mut shell =>
             shell.window_with(ui.app.MAIN, "Marrow", ui.app.WindowSpec {
                 kind: .Standard {
                     initial_size: ui.app.Size.new(WINDOW_W, WINDOW_H)
@@ -71,6 +90,7 @@ priv fn show_window(mut state: State, jobs: std.sync.Channel<Job>, events: std.s
                 motion: .Instant
             })
             shell.every("age", std.time.seconds(TICK_SECONDS), .Tick)
+            if s.pulse_on { shell.every("pulse", std.time.seconds(PULSE_SECONDS), .PulseTick) }
         },
         { _w, s, mut v => draw(s, mut v) },
         { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds, jobs, events) },
@@ -248,15 +268,44 @@ priv fn draw_pipeline(s: State, mut v: ui.View<Msg>) {
     let dot = v.style(ui.Style { bg: ink(match s.stage { .Ready => SAGE, .Idle => HAIRLINE, _ => BLOOD }), corners: .Circle })
     v.row("pipeline", ui.Box { h: .Fixed { pt: PIPELINE_H }, gap: S2, align: .Center }) { mut v =>
         v.rect("dot", ui.Box { w: .Fixed { pt: DOT }, h: .Fixed { pt: DOT }, style: dot })
-        if s.stage is .Idle { v.text("idle", "Idle", quiet_text); return }
+        if s.stage is .Idle {
+            v.text_box("idle", "Idle", .Fill, .Hug, quiet_text)
+            draw_toggles(s, mut v)
+            return
+        }
         if !s.reading.is_empty() {
             v.text("reading", s.reading, if s.stage is .Reading { live_text } else { quiet_text })
             v.text("arrow_1", "→", quiet_text)
         }
-        v.text("drafting", "Drafting (105B)", if s.stage is .Drafting { live_text } else { quiet_text })
+        v.text("drafting", if s.job_fast { "Drafting (DeepSeek)" } else { "Drafting (105B)" }, if s.stage is .Drafting { live_text } else { quiet_text })
         v.text("arrow_2", "→", quiet_text)
-        v.text("ready", "Ready", if s.stage is .Ready { ready_text } else { quiet_text })
+        v.text_box("ready", "Ready", .Fill, .Hug, if s.stage is .Ready { ready_text } else { quiet_text })
+        draw_toggles(s, mut v)
     }
+}
+
+/// The two settings: whether Pulse watches its folder, and which model drafts the next capture.
+priv fn draw_toggles(s: State, mut v: ui.View<Msg>) {
+    let tall = ui.Sizing.Fixed { pt: CHIP_H }
+    let pulse = chip_style(mut v, s.pulse_on)
+    let model = chip_style(mut v, s.fast)
+    let folder = fit(mut v, from_home(s.settings.pulse_dir, s.settings.home), PATH_FIELD_W, small(), FILE_END)
+    v.button_box("pulse", if s.pulse_on { "Pulse on  ·  $folder" } else { "Pulse off" }, .Hug, tall, pulse, .TogglePulse)
+    v.button_box("model", if s.fast { "Model: DeepSeek" } else { "Model: 105B" }, .Hug, tall, model, .ToggleFast)
+}
+
+/// A small text button, filled while it is on.
+priv fn chip_style(mut v: ui.View<Msg>, on: bool, pad: f32 = S2) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: ink(if on { CONTROL } else { CANVAS })
+        hover_bg: ink(if on { CONTROL_HOVER } else { LIFTED })
+        pressed_bg: ink(CONTROL)
+        color: ink(if on { TEXT } else { MUTED })
+        radius: RADIUS_BADGE
+        pad: ui.Insets.xy(pad, CHIP_PAD_Y)
+        font: small()
+        text_align: .Some(.Center)
+    })
 }
 
 /// A box around the text, because a text node doesn't paint its own background.
@@ -266,8 +315,8 @@ priv fn badge(mut v: ui.View<Msg>, label: str, fill: u32, color: u32) {
     v.row("badge", ui.Box { w: .Hug, style: pill, pad: ui.Insets.xy(S2, BADGE_PAD_Y) }) { mut v => v.text("word", label, word) }
 }
 
-/// "PDF" for anything read from a file.
-priv fn source_badge(mut v: ui.View<Msg>, card: Card) { badge(mut v, if card.from_file { "PDF" } else { "PROMPT" }, LIFTED, MUTED) }
+/// Who brought it in: Pulse, or the person with a file or a prompt.
+priv fn source_badge(mut v: ui.View<Msg>, card: Card) { badge(mut v, if card.from_pulse { "PULSE" } else if card.from_file { "PDF" } else { "PROMPT" }, LIFTED, MUTED) }
 
 priv fn draw_status(s: State, mut v: ui.View<Msg>) {
     let muted = text_style(mut v, small(), MUTED)
