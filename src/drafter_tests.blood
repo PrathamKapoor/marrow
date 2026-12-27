@@ -45,7 +45,12 @@ priv fn capture_quietly(prompt: str) -> Result<i64, AppError> needs { FsRead, Sa
     provide { DocAiFails(AppError.BadReply { detail: "no file was given" }) } { capture_with(prompt, .None) }
 }
 
+/// A capture with no recording, where using Saaras at all is a failure.
 priv fn capture_with(prompt: str, file: Option<str>) -> Result<i64, AppError> needs { FsRead, SarvamApi, DocAi, Db } {
+    provide { SaarasFails(AppError.BadReply { detail: "no recording was given" }) } { capture_any(prompt, file) }
+}
+
+priv fn capture_any(prompt: str, file: Option<str>) -> Result<i64, AppError> needs { FsRead, SarvamApi, DocAi, Saaras, Db } {
     let pieces = std.sync.Channel.new<str>(0)
     let preview = pieces.sink()
     // Only the Fast switch may reach the Token Factory.
@@ -166,6 +171,31 @@ test "a document's draft is queued in date order with the file it came from" {
             let item = Db.get_item(id)?
             assert item.draft_body == "1. 31 January 2027: a\n2. 28 February 2027: b"
             assert item.source_path == .Some("/Users/me/a.pdf") && item.doc_extract == .Some("Due")
+        }
+    }
+}
+
+/// Drafts with 105B, and fails unless the request holds `wanted` and not `unwanted`.
+priv layer ChecksPrompt(shape: str, wanted: str, unwanted: str): SarvamApi {
+    fn complete(_body: str) -> str fails { AppError } { "{\"title\":\"t\",\"shape\":\"$shape\",\"action\":\"save_draft\",\"src\":\"\",\"dst\":\"\"}" }
+    fn stream(body: str, _preview: std.sync.Sink<str>) -> str fails { AppError } {
+        if !body.contains(wanted) || body.contains(unwanted) { fail AppError.BadReply { detail: "wrong rules" } }
+        "ok"
+    }
+}
+
+test "a voice memo is never asked for a date of its own, or answered like a letter" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), SaarasMock("Pay by Monday"), DocAiMock("Due") } {
+            provide { OneFile("/Users/me/a.m4a") } {
+                provide { ChecksPrompt("list", "never mention the memo", "names the document") } { assert capture_any("x", .Some("~/a.m4a")).is_ok() }
+                provide { ChecksPrompt("prose", "Regards", "confirm it later") } { assert capture_any("x", .Some("~/a.m4a")).is_ok() }
+            }
+            provide { OneFile("/Users/me/a.pdf") } {
+                provide { ChecksPrompt("list", "names the document", "never mention the memo") } { assert capture_any("x", .Some("~/a.pdf")).is_ok() }
+                provide { ChecksPrompt("prose", "confirm it later", "square brackets there") } { assert capture_any("x", .Some("~/a.pdf")).is_ok() }
+            }
+            provide { OneFile("/Users/me/a.pdf"), ChecksPrompt("prose", "Regards", "<document path") } { assert capture_any("x", .None).is_ok() }
         }
     }
 }

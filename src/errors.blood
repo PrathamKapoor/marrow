@@ -15,11 +15,13 @@ pub enum AppError {
     Incomplete { finish_reason: str },
     /// The model's plan can't be carried out as written.
     BadPlan { detail: str },
-    // Document AI
-    /// The document gave no usable text: the job failed, was rejected, or found nothing to read.
+    // Document AI and Saaras
+    /// The file gave no usable text: the job failed, was rejected, or found nothing to read.
     DocFailed { status: str, detail: str },
     /// The job was still running when polling gave up.
     DocTimeout { job_id: str },
+    /// Not one of the languages Marrow translates into and speaks.
+    BadLanguage { code: str },
     // Db
     NotFound { id: i64 },
     NotPending { id: i64, status: Status },

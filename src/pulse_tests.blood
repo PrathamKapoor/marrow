@@ -6,8 +6,12 @@ priv const NO_TEXT: AppError = AppError.DocFailed { status: "completed", detail:
 
 priv fn chore_reply() -> str { odds_reply("0.96", "0.03", "0.01", "0.04") }
 
-/// Takes `steps` looks and returns what they said.
+/// Takes `count` looks and returns what they said. Using Saaras is a failure.
 priv fn steps(mut w: Watch, count: u64) -> str needs { FsRead, FsWrite, Prism, TokenFactory, SarvamApi, DocAi, Db } fails { AppError } {
+    provide { SaarasFails(AppError.BadReply { detail: "no recording was found" }) } { steps_any(mut w, count)? }
+}
+
+priv fn steps_any(mut w: Watch, count: u64) -> str needs { FsRead, FsWrite, Prism, TokenFactory, SarvamApi, DocAi, Saaras, Db } fails { AppError } {
     let pieces = std.sync.Channel.new<str>(1)
     pieces.close()
     defer std.sync.Channel.release(move pieces)

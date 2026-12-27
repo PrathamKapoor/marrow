@@ -52,16 +52,21 @@ priv struct JobResults { status: str, documents: Vec<ParsedDocument> }
 priv fn run_parse_job(key: str, data: [u8]) -> str needs { http.Client, std.sys.Clock } fails { AppError } {
     let job_id = submit_job(key, data)?
     wait_for_job(key, job_id)?
-    decode_results(get_job_patiently(key, job_id, "results")?)?
+    decode_results(get_patiently(key, "$JOBS_URL/$job_id/results")?)?
 }
 
 /// The form for one Parse job. `boundary` must not occur in `data`.
 priv fn parse_form(data: [u8], boundary: str) -> Vec<u8> {
-    let form = std.bytes.Bytes.with_capacity(data.len() + 512)
     // Reads a PDF's own text where it has any: OCR alone miscounted repeated digits.
-    form.push_str("--$boundary\r\nContent-Disposition: form-data; name=\"digital_text\"\r\n\r\ntrue\r\n")
-    // The service looks at the content, not the name, so the real file name stays private.
-    form.push_str("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"document\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+    upload_form(data, boundary, [("digital_text", "true")], "application/octet-stream")
+}
+
+/// A multipart form with `fields` and then the file.
+priv fn upload_form(data: [u8], boundary: str, fields: [(str, str)], mime: str) -> Vec<u8> {
+    let form = std.bytes.Bytes.with_capacity(data.len() + 512)
+    for field in fields { form.push_str("--$boundary\r\nContent-Disposition: form-data; name=\"${field.0}\"\r\n\r\n${field.1}\r\n") }
+    // Sarvam looks at the content, not the name, so the real file name stays private.
+    form.push_str("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"document\"\r\nContent-Type: $mime\r\n\r\n")
     form.push_bytes(data)
     form.push_str("\r\n--$boundary--\r\n")
     std.bytes.Bytes.into_vec(move form)
@@ -70,39 +75,44 @@ priv fn parse_form(data: [u8], boundary: str) -> Vec<u8> {
 /// A boundary made from the hash of `data`, so no file can contain its own.
 priv fn form_boundary(data: [u8]) -> str { std.enc.hex_32(std.hash.blake3(data)) }
 
-/// Starts a job and returns its id. Never retried: a second request would be a second paid job.
-priv fn submit_job(key: str, data: [u8]) -> str needs { http.Client } fails { AppError } {
-    let boundary = form_boundary(data)
-    let req = http.ClientRequest.post("$JOBS_URL/parse")
-        .with_bytes_body(parse_form(data, boundary))
+priv fn upload_request(url: str, move form: Vec<u8>, boundary: str) -> http.ClientRequest fails { AppError } {
+    http.ClientRequest.post(url)
+        .with_bytes_body(move form)
         .with_timeout(http.ClientTimeout { headers_ms: UPLOAD_TIMEOUT_MS, total_ms: UPLOAD_TIMEOUT_MS })
         .with_header("Content-Type", "multipart/form-data; boundary=$boundary") catch {
         _ => fail AppError.Transport { detail: "invalid form boundary" }
     }
-    let reply = send_for_text(with_key(move req, key)?)?
+}
+
+/// Starts a job and returns its id. Never retried: a second request would be a second paid job.
+priv fn submit_job(key: str, data: [u8]) -> str needs { http.Client } fails { AppError } {
+    let boundary = form_boundary(data)
+    decode_job_id(send_for_text(with_key(upload_request("$JOBS_URL/parse", parse_form(data, boundary), boundary)?, key)?)?)?
+}
+
+priv fn decode_job_id(reply: str) -> str fails { AppError } {
     let started = std.json.decode<StartedJob>(reply) catch { e => fail bad_reply(e) }
     // It becomes part of a URL.
     if started.job_id.is_empty() { fail AppError.BadReply { detail: "job id" } }
     for i in 0..started.job_id.len() {
         let b = started.job_id.byte(i)
-        if !(b == '-' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z')) { fail AppError.BadReply { detail: "job id" } }
+        if !(b == '-' || b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z')) { fail AppError.BadReply { detail: "job id" } }
     }
     started.job_id.clone()
 }
 
-priv fn get_job(key: str, job_id: str, part: str) -> str needs { http.Client } fails { AppError } {
-    // Without this header `/results` comes gzipped, which `pkg/http` doesn't undo.
-    let req = http.ClientRequest.get("$JOBS_URL/$job_id/$part").with_max_response_bytes(MAX_RESULT_BYTES).with_header("Accept-Encoding", "identity") catch {
+priv fn plain_get(url: str) -> http.ClientRequest fails { AppError } {
+    // Without this header results come gzipped, which `pkg/http` doesn't undo.
+    http.ClientRequest.get(url).with_max_response_bytes(MAX_RESULT_BYTES).with_header("Accept-Encoding", "identity") catch {
         _ => fail AppError.Transport { detail: "invalid header" }
     }
-    send_for_text(with_key(move req, key)?)?
 }
 
-/// `get_job` that rides out dropped connections, 429 and 5xx, unless they keep coming.
-priv fn get_job_patiently(key: str, job_id: str, part: str) -> str needs { http.Client, std.sys.Clock } fails { AppError } {
+/// Reads `url`, riding out dropped connections, 429 and 5xx unless they keep coming.
+priv fn get_patiently(key: str, url: str) -> str needs { http.Client, std.sys.Clock } fails { AppError } {
     let failures: u64 = 0
     loop {
-        let got: Result<str, AppError> = try get_job(key, job_id, part)
+        let got: Result<str, AppError> = try send_for_text(with_key(plain_get(url)?, key)?)
         match move got {
             .Ok(text) => return text
             .Err(e) => {
@@ -118,7 +128,7 @@ priv fn get_job_patiently(key: str, job_id: str, part: str) -> str needs { http.
 priv fn wait_for_job(key: str, job_id: str) needs { http.Client, std.sys.Clock } fails { AppError } {
     for _ in 0..MAX_POLLS {
         std.time.sleep(std.time.seconds(POLL_SECONDS))
-        if is_finished(get_job_patiently(key, job_id, "status")?)? { return }
+        if is_finished(get_patiently(key, "$JOBS_URL/$job_id/status")?)? { return }
     }
     fail AppError.DocTimeout { job_id: job_id.clone() }
 }

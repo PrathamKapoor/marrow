@@ -21,17 +21,43 @@ only_in() {
 }
 only_in 'FsWrite\.' executor
 only_in 'needs \{[^}]*FsWrite' 'executor|cli|ui|ui_state'
-only_in 'std\.sys\.Fs([^a-zA-Z]|$)' 'files|main|db'
+only_in 'std\.sys\.Fs([^a-zA-Z]|$)' 'files|main|db|playback'
+# playback.blood starts `afplay` on a sound file of its own, and nothing else may start a program.
+only_in 'std\.sys\.(Process|command|spawn)' playback
 
 "$blood" check >/dev/null || { echo "FAIL: the app itself doesn't check"; exit 1; }
 
-refuses() {
-    printf 'namespace marrow\n\npriv fn sneak() needs { FsRead, SarvamApi, TokenFactory, Prism, Translate, DocAi, Db } fails { %s } {\n    %s\n}\n' "$2" "$3" > src/sneak.blood
-    if out=$("$blood" check 2>&1); then echo "FAIL: $1 compiled"; exit 1; fi
-    case "$out" in
-        *service_wiring*"$4"*|*"$4"*service_wiring*) echo "ok: $1 is refused" ;;
-        *) echo "FAIL: $1 was refused for another reason:"; echo "$out"; exit 1 ;;
-    esac
+# One check refuses every forbidden function at once. Each has to be named in its own refusal.
+echo 'namespace marrow' > src/sneak.blood
+tries=""
+try_to() {
+    printf '\npriv fn %s() needs %s fails { %s } {\n    %s\n}\n' "$1" "$2" "$3" "$4" >> src/sneak.blood
+    tries="$tries $1:$5"
 }
-refuses "FsWrite in the drafter" AppError 'FsWrite.write_new("/tmp/x", "x")?' FsWrite
-refuses "std.sys.Fs in the drafter" std.sys.IoError 'std.sys.Fs.remove("/tmp/x")?' std.sys.Fs
+# What a client holds is read from its own source, so this follows it if it ever changes.
+held() {
+    row=$(sed -nE "s/^pub layer $1Live.* needs (\{[^}]*\}) \{\$/\1/p" src/*.blood)
+    [ -n "$row" ] || { echo "FAIL: no needs row found for $1Live" >&2; exit 1; }
+    echo "$row"
+}
+every_client='{ FsRead, SarvamApi, TokenFactory, Prism, Translate, DocAi, Saaras, Bulbul, Player, Db }'
+bulbul=$(held Bulbul)
+saaras=$(held Saaras)
+app_write='FsWrite.write_new("/tmp/x", "x")?'
+raw_write='std.sys.Fs.remove("/tmp/x")?'
+try_to drafter_uses_FsWrite "$every_client" AppError "$app_write" FsWrite
+try_to drafter_uses_Fs "$every_client" std.sys.IoError "$raw_write" std.sys.Fs
+try_to bulbul_uses_FsWrite "$bulbul" AppError "$app_write" FsWrite
+try_to bulbul_uses_Fs "$bulbul" std.sys.IoError "$raw_write" std.sys.Fs
+try_to saaras_uses_FsWrite "$saaras" AppError "$app_write" FsWrite
+try_to saaras_uses_Fs "$saaras" std.sys.IoError "$raw_write" std.sys.Fs
+
+if out=$("$blood" check --all-errors 2>&1); then echo "FAIL: every forbidden function compiled"; exit 1; fi
+for t in $tries; do
+    name=${t%%:*}
+    if echo "$out" | grep "service_wiring" | grep -F "(marrow.$name)" | grep -qF "${t#*:}\`"; then
+        echo "ok: $name is refused"
+    else
+        echo "FAIL: $name was not refused, or for another reason:"; echo "$out"; exit 1
+    fi
+done

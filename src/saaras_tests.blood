@@ -1,0 +1,138 @@
+/// Saaras over a stubbed `http.Client`, on reply shapes recorded live on 27 Dec 2026, and a voice memo's
+/// way from Capture and Pulse to a draft.
+namespace marrow
+
+priv const HEARD: str = r#"{"request_id":"r","transcript":" किराया सोमवार तक भेजो ","language_code":"hi-IN","language_probability":1.0}"#
+priv const LONG_REFUSAL: str = r#"{"error":{"message":"Audio duration exceeds the maximum limit of 30 seconds. Please use the batch API for longer audio files.","code":"invalid_request_error"}}"#
+priv const BATCH_ID: str = "20261227_7dca12b3-0c1f-4a52-9f0e-3f1f6a1b2c3d"
+priv const BATCH_DONE: str = r#"{"job_state":"Completed","error_message":"","job_details":[{"state":"Success","error_message":"","outputs":[{"file_name":"0.json"}]}]}"#
+priv const BATCH_FAILED: str = r#"{"job_state":"Failed","error_message":"","job_details":[{"state":"Failed","error_message":"bad audio","outputs":null}]}"#
+
+/// Time in which a batch job is pending on the first look and `last` on the second.
+priv layer BatchClock(last: str): std.sys.Clock needs { http.ClientStubCtrl } {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {
+        // Five requests come before the first sleep: the refusal, the job, its links, the file, the start.
+        let state = if http.ClientStubCtrl.request_count() <= 5 { r#"{"job_state":"Pending","job_details":[]}"# } else { last.clone() }
+        // The first route that fits answers, so the last look's has to go.
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get("/speech-to-text/job/v1/$BATCH_ID/status", 200, state)
+        http.ClientStubCtrl.on_post("/speech-to-text/job/v1/download-files", 200, r#"{"download_urls":{"0.json":{"file_url":"https://files.example/down"}}}"#)
+        http.ClientStubCtrl.on_get("/down", 200, HEARD)
+    }
+}
+
+priv fn listen_with(status: u16, reply: str, last: str) -> (Result<str, AppError>, Vec<http.ClientRequest>) {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/speech-to-text", status, reply)
+        http.ClientStubCtrl.on_post("/speech-to-text/job/v1", 202, "{\"job_id\":\"$BATCH_ID\",\"job_state\":\"Accepted\"}")
+        http.ClientStubCtrl.on_post("/speech-to-text/job/v1/upload-files", 200, r#"{"upload_urls":{"recording":{"file_url":"https://files.example/up"}}}"#)
+        http.ClientStubCtrl.on_put("/up", 201, "")
+        http.ClientStubCtrl.on_post("/speech-to-text/job/v1/$BATCH_ID/start", 200, "{}")
+        let got: Result<str, AppError> = provide { BatchClock(last) } {
+            try run_transcription("test-key", b"sound", "audio/mp4")
+        }
+        (move got, http.ClientStubCtrl.requests())
+    }
+}
+
+test "only WAV, MP3 and M4A go to Saaras" {
+    assert audio_type("/a/memo.wav") == .Some("audio/wav") && audio_type("memo.MP3") == .Some("audio/mpeg") && audio_type("~/New Recording 4.m4a") == .Some("audio/mp4")
+    for name in ["bill.pdf", "song.flac", "m4a", "memo.m4a.pdf", "", "wav/notes"] { assert audio_type(name) is .None }
+}
+
+test "a short recording is one call with the model, the mode and the sound" {
+    let (got, sent) = listen_with(200, HEARD, "")
+    assert got == .Ok("किराया सोमवार तक भेजो") && sent.len() == 1
+    let boundary = form_boundary(b"sound")
+    let want = "--$boundary\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nsaaras:v4\r\n--$boundary\r\nContent-Disposition: form-data; name=\"mode\"\r\n\r\ntranscribe\r\n--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"document\"\r\nContent-Type: audio/mp4\r\n\r\nsound\r\n--$boundary--\r\n"
+    assert sent[0].body == http.ClientBody.Bytes { data: std.bytes.of_str(want) }
+    assert sent[0].headers.get("api-subscription-key") == .Some("test-key")
+}
+
+test "a recording over 30 seconds goes through a batch job, and the key never goes to a signed link" {
+    let (got, sent) = listen_with(400, LONG_REFUSAL, BATCH_DONE)
+    assert got == .Ok("किराया सोमवार तक भेजो")
+    // The refusal, job, links, file, start, two looks, links, transcript.
+    assert sent.len() == 9
+    for req in sent {
+        let signed = req.url.contains("files.example")
+        assert (req.headers.get("api-subscription-key") is .None) == signed
+    }
+    // Without the real type, M4A and MP3 come back empty.
+    assert sent[3].headers.get("Content-Type") == .Some("audio/mp4") && sent[3].body == http.ClientBody.Bytes { data: b"sound".to_vec() }
+}
+
+test "a refusal, a failed job and silence are errors, never an empty transcript" {
+    let (key, asked) = listen_with(401, "{}", BATCH_DONE)
+    assert key == .Err(AppError.Unauthorized { status: 401 }) && asked.len() == 1
+    let (bad, once) = listen_with(400, "unsupported file", BATCH_DONE)
+    assert bad == .Err(AppError.Status { status: 400, body: "unsupported file" }) && once.len() == 1
+    let (failed, _) = listen_with(400, LONG_REFUSAL, BATCH_FAILED)
+    assert failed == .Err(AppError.DocFailed { status: "failed", detail: "bad audio" })
+    let (silent, _) = listen_with(200, r#"{"transcript":"  "}"#, "")
+    assert silent == .Err(AppError.DocFailed { status: "completed", detail: "no speech found" })
+    let (page, _) = listen_with(200, "<html>", "")
+    assert page.err() is .Some(AppError.BadReply { .. })
+}
+
+/// Fails unless both calls carry the words that were spoken.
+priv layer SarvamHears: SarvamApi {
+    fn complete(body: str) -> str fails { AppError } {
+        if !body.contains("Send the rent by Monday") { fail AppError.BadReply { detail: "no transcript" } }
+        decode_reply(plan_reply("save_draft", "", ""))?
+    }
+    fn stream(body: str, _preview: std.sync.Sink<str>) -> str fails { AppError } {
+        if !body.contains("Send the rent by Monday") { fail AppError.BadReply { detail: "no transcript" } }
+        "Pay by Monday."
+    }
+}
+
+test "a captured recording is transcribed, not sent to Document AI, and drafted from its words" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all(HOME)?
+        std.sys.write_text("/Users/me/memo.m4a", "sound")?
+        std.sys.write_text("/Users/me/bill.pdf", "pdf")?
+        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), SarvamHears } {
+            provide { SaarasMock("Send the rent by Monday"), DocAiFails(AppError.BadReply { detail: "a recording went to Document AI" }) } {
+                assert capture_any("remind me", .Some("~/memo.m4a")) == .Ok(1)
+            }
+            let item = Db.get_item(1)?
+            assert item.doc_extract == .Some("Send the rent by Monday") && item.draft_body == "Pay by Monday." && item.source_path == .Some("/Users/me/memo.m4a")
+            provide { SaarasFails(AppError.BadReply { detail: "a PDF went to Saaras" }), DocAiMock("Send the rent by Monday") } {
+                assert capture_any("remind me", .Some("~/bill.pdf")) == .Ok(2)
+            }
+            provide { SaarasFails(AppError.DocFailed { status: "completed", detail: "no speech found" }), DocAiMock("") } {
+                assert capture_any("remind me", .Some("~/memo.m4a")).err() is .Some(AppError.DocFailed { .. })
+            }
+            assert Db.list_items()?.len() == 2
+        }
+    }
+}
+
+test "a voice memo in the watched folder is transcribed and drafted, and stays where it is" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all(DIR)?
+        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), FsWriteLive(HOME, "/data"), PrismMock(odds_reply("0.03", "0.95", "0.02", "0.8")), TokenFactoryMock(brief_reply("Pay the rent"), []), DocAiFails(NO_TEXT) } {
+            let w = Watch { dir: DIR }
+            provide { SaarasMock("Send the rent by Monday"), SarvamHears } {
+                let _ = steps_any(mut w, 1)?
+                std.sys.write_text("$DIR/memo.m4a", "sound")?
+                assert steps_any(mut w, 3)? == "Pulse queued: Pay the rent"
+            }
+            let item = Db.get_item(1)?
+            assert item.source == Source.Pulse && item.status == Status.Pending && item.action == Action.SaveDraft
+            assert item.doc_extract == .Some("Send the rent by Monday") && item.draft_body == "Pay by Monday."
+            // Music, and a type Saaras isn't sent, still end as a card about where to put the file.
+            provide { SaarasFails(AppError.DocFailed { status: "completed", detail: "no speech found" }), SarvamRejects(500) } {
+                std.sys.write_text("$DIR/tune.mp3", "sound")?
+                std.sys.write_text("$DIR/tune.flac", "sound")?
+                let _ = steps_any(mut w, 4)?
+            }
+            for id in [2i64, 3i64] { assert Db.get_item(id)?.action is .MoveFile { dst, .. } && dst.starts_with("$DIR/Audio/tune.") }
+            assert std.sys.Fs.exists("$DIR/memo.m4a")? && std.sys.Fs.exists("$DIR/tune.mp3")? && std.sys.Fs.exists("$DIR/tune.flac")?
+        }
+    }
+}

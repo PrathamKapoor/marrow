@@ -15,15 +15,20 @@ priv fn queue(title: str, action: Action) -> i64 needs { Db } fails { AppError }
     Db.insert_item(NewItem { source: .Capture, raw_input: "x", doc_extract: .None, source_path: .None, draft_title: title.clone(), draft_body: "Body", action: action.clone() })?
 }
 
-/// Sends one message through `update` with channels nobody else uses.
-priv fn send(mut s: State, move msg: Msg) needs { FsWrite, Db, std.sys.Clock } {
+/// Sends one message through `update` with channels nobody else uses. True when it asked for the sound to stop.
+priv fn stops_after(mut s: State, move msg: Msg) -> bool needs { FsWrite, Db, std.sys.Clock } {
+    let stops = std.sync.Channel.new<()>(1)
+    defer std.sync.Channel.release(move stops)
     let jobs = std.sync.Channel.new<Work>(1)
     let events = std.sync.Channel.new<JobEvent>(1)
     let cmds = ui.Cmds.new<Msg>()
-    update(mut s, move msg, mut cmds, jobs, events)
+    update(mut s, move msg, mut cmds, jobs, events, stops)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move events)
+    stops.try_recv() is .Ok(_)
 }
+
+priv fn send(mut s: State, move msg: Msg) needs { FsWrite, Db, std.sys.Clock } { let _ = stops_after(mut s, move msg) }
 
 test "approve acts on one card, then stays off until unlocked" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed } {
@@ -127,12 +132,13 @@ test "a store that can't be read is not shown as an empty queue" {
 test "the worker reads, drafts and queues, and outlives a failed job" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all(HOME)?
-        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), SarvamMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()), DocAiMock(""), TokenFactoryRejects(500), PrismMock(""), TranslateEcho } {
+        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), SarvamMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()), DocAiMock(""), TokenFactoryRejects(500), PrismMock(""), TranslateEcho, SaarasMock(""), BulbulMock, PlayerMock(true) } {
             let jobs = std.sync.Channel.new<Work>(1)
             let events = std.sync.Channel.new<JobEvent>(8)
+            let stops = std.sync.Channel.new<()>(1)
             let seen: Vec<str> = []
             scope {
-                let worker = fork { serve(jobs, events, HOME) }
+                let worker = fork { serve(jobs, events, stops, HOME) }
                 for file in [Option<str>.Some("/Users/me/gone.pdf"), .None] {
                     let _ = jobs.try_send(.Capture(Job { prompt: "tell the landlord", file: file.clone() }))
                     loop {
@@ -151,6 +157,7 @@ test "the worker reads, drafts and queues, and outlives a failed job" {
             }
             std.sync.Channel.release(move jobs)
             std.sync.Channel.release(move events)
+            std.sync.Channel.release(move stops)
             assert seen == ["reading", "File not found: /Users/me/gone.pdf", "drafting", "queued 1"]
         }
     }
@@ -231,6 +238,60 @@ test "a language is translated once, holds the buttons as it lands, and is what 
     }
 }
 
+test "Listen reads the draft in its language, and anything that takes its Stop button away stops it" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data") } {
+            let id = queue("Pay rent", .SaveDraft)?
+            let other = queue("Other", .SaveDraft)?
+            Db.save_translation(id, Translation { lang: "hi-IN", title: "किराया", body: "नमस्ते" })?
+            let s = open_state(settings(true))
+            send(mut s, .Select { id })
+            send(mut s, .Listen { id })
+            assert s.speaking == .Some((id, "hi-IN")) && !s.stopping && s.problem is .None
+            // It says no more than the button does: nothing is decided or changed.
+            assert Db.get_item(id)?.status == Status.Pending && !s.locked && s.translating is .None
+            assert !stops_after(mut s, .Listen { id }) && !stops_after(mut s, .TypedPrompt("next"))
+            assert stops_after(mut s, .StopListening) && s.stopping
+            // A second press must not leave a stop behind for the next sound.
+            assert !stops_after(mut s, .StopListening)
+            apply_event(mut s, .Spoke { result: .Ok(false) })
+            assert s.speaking is .None && !s.stopping && s.problem is .None
+
+            let ways: Vec<Msg> = [Msg.Select { id: other }, Msg.Translate { id, lang: "en-IN" }, Msg.Translate { id, lang: "ta-IN" }, Msg.Skip { id }]
+            for way in ways {
+                send(mut s, .Select { id })
+                send(mut s, .Unlock { turn: s.lock_turn })
+                send(mut s, .Listen { id })
+                assert s.speaking is .Some(_)
+                assert stops_after(mut s, way.clone()) && s.stopping
+                apply_event(mut s, .Spoke { result: .Ok(false) })
+                if s.translating is .Some(_) { apply_event(mut s, .Translated { id, result: .Err(AppError.TruncatedStream) }) }
+            }
+            send(mut s, .Select { id: other })
+            send(mut s, .Listen { id: other })
+            apply_event(mut s, .Spoke { result: .Err(AppError.Status { status: 429, body: "slow down" }) })
+            assert s.speaking is .None && s.problem is .Some(_)
+
+            s.settings.has_key = false
+            send(mut s, .Listen { id: other })
+            assert s.speaking is .None && s.problem is .Some(p) && p.contains("SARVAM_API_KEY")
+        }
+    }
+}
+
+test "a recording is transcribed in the status line and marked VOICE in the queue" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data") } {
+            let s = open_state(settings(true))
+            send(mut s, .TypedPrompt("remind me"))
+            send(mut s, .TypedFile("~/New Recording 4.m4a"))
+            send(mut s, .Submit)
+            assert s.is_busy() && s.reading == "Transcribing"
+        }
+    }
+    assert source_word(card_of(item(1, "t", "x", .Some("/Users/me/memo.M4A"), .SaveDraft), HOME)) == "VOICE"
+}
+
 // --- Layout ---
 
 priv fn worst_state() -> State {
@@ -255,7 +316,9 @@ priv fn worst_state() -> State {
     s.pulse_on = true
     s.fast = true
     s.settings.pulse_dir = LONG_PATH
-    s.translating = .Some((3, "ml-IN"))
+    // The widest row of languages: a stop that is under way.
+    s.speaking = .Some((3, "en-IN"))
+    s.stopping = true
     s.entries[0].can_undo = true
     s.entries[0].verb = "Pulse moved it, 100% sure"
     s
@@ -277,6 +340,7 @@ test "nothing overflows or overlaps at any window size, with the worst data or n
     audit.selected = .Some(2)
     for size in [(WINDOW_MIN_W, WINDOW_MIN_H), (WINDOW_W, WINDOW_H), (1800.0, 1100.0)] {
         assert layout_problem(worst_state(), size.0, size.1) == ""
+        assert layout_problem(State { translating: .Some((3, "ml-IN")), speaking: .None, ..worst_state() }, size.0, size.1) == ""
         assert layout_problem(audit, size.0, size.1) == ""
         assert layout_problem(State { settings: settings(true), loaded: true }, size.0, size.1) == ""
         assert layout_problem(State { settings: settings(true), problem: .Some("The queue can't be read") }, size.0, size.1) == ""

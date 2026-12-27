@@ -1,0 +1,81 @@
+/// Sarvam Bulbul client: a piece of a draft in, spoken audio out. It holds the network and nothing else;
+/// playback.blood is what plays the sound.
+namespace marrow
+
+priv const SPEECH_URL: str = "https://api.sarvam.ai/text-to-speech"
+priv const BULBUL_MODEL: str = "bulbul:v4-flash"
+/// The API refuses more than 2500 characters. Shorter pieces start playing sooner, and one still makes
+/// about a minute of sound.
+pub const MAX_SPOKEN: u64 = 800
+/// The audio comes as base64 WAV, about 60 KB for each second.
+priv const MAX_SPEECH_BYTES: u64 = 33_554_432
+
+pub shareable service Bulbul {
+    /// One call. `text` is at most `MAX_SPOKEN` characters in the language `lang`. Returns a WAV file.
+    fn speak(text: str, lang: str) -> Vec<u8> fails { AppError };
+}
+
+pub layer BulbulLive(key: str): Bulbul needs { http.Client } {
+    fn speak(text: str, lang: str) -> Vec<u8> fails { AppError } { run_speech(key, text, lang)? }
+}
+
+priv fn run_speech(key: str, text: str, lang: str) -> Vec<u8> needs { http.Client } fails { AppError } {
+    let req = json_post(key, SPEECH_URL, speech_request(text, lang)?)?
+    decode_speech(send_for_text((move req).with_max_response_bytes(MAX_SPEECH_BYTES))?)?
+}
+
+/// A voice made for each language of `LANGUAGES`. The default voice is an English and Hindi one.
+priv fn voice_for(lang: str) -> Option<str> {
+    match lang {
+        "en-IN" => .Some("simran_en_narration")
+        "hi-IN" => .Some("shilpa_hi_narration")
+        "mr-IN" => .Some("ritu_mr_narration")
+        "ta-IN" => .Some("meenakshi_ta_narration")
+        "te-IN" => .Some("lavanya_te_narration")
+        "kn-IN" => .Some("chaitra_kn_narration")
+        "ml-IN" => .Some("nimisha_ml_companion")
+        "bn-IN" => .Some("roopa_bn_conversational")
+        "gu-IN" => .Some("pooja_gu_conversational")
+        "pa-IN" => .Some("harpreet_pa_narration")
+        "od-IN" => .Some("debasish_or_narration")
+        _ => .None
+    }
+}
+
+@derive(std.Json)
+priv struct SpeechRequest { model: str, text: str, language_code: str, speaker: str }
+
+priv fn speech_request(text: str, lang: str) -> str fails { AppError } {
+    let .Some(speaker) = voice_for(lang) else { fail AppError.BadLanguage { code: lang.clone() } }
+    std.json.encode(SpeechRequest { model: BULBUL_MODEL, text: text.clone(), language_code: lang.clone(), speaker })
+}
+
+@derive(std.Json)
+priv struct SpeechReply { audios: Vec<str> }
+
+pub fn decode_speech(reply: str) -> Vec<u8> fails { AppError } {
+    let got = std.json.decode<SpeechReply>(reply) catch { e => fail bad_reply(e) }
+    if got.audios.is_empty() { fail AppError.BadReply { detail: "no audio" } }
+    let wav = std.enc.base64_decode_vec(std.bytes.of_str(got.audios[0]), .Standard) catch { _ => fail AppError.BadReply { detail: "audio is not base64" } }
+    if wav.len() < 12 || wav[0..4] != b"RIFF" || wav[8..12] != b"WAVE" { fail AppError.BadReply { detail: "audio is not WAV" } }
+    wav
+}
+
+/// What is read out for a draft: its title and its lines, without Markdown marks, in pieces short enough
+/// for one call each.
+pub fn spoken_pieces(title: str, body: str) -> Vec<str> {
+    let lines: Vec<str> = [title.trim()]
+    for line in prose_lines(body) {
+        // "2." is worth hearing. A bullet or a tick box isn't.
+        lines.push(if line.marker.ends_with(".") { "${line.marker} ${line.text}" } else { line.text.clone() })
+    }
+    let pieces: Vec<str> = []
+    for piece in chunks(std.text.join(lines, "\n"), MAX_SPOKEN) { if has_words(piece) { pieces.push(piece.trim()) } }
+    pieces
+}
+
+/// Whether there is anything to say. The API refuses a piece that is only marks, such as "* * *".
+priv fn has_words(text: str) -> bool {
+    for c in text.chars() { if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c >= 0x0900 { return true } }
+    false
+}

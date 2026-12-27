@@ -8,6 +8,8 @@ test "parse_command accepts each mode" {
     assert parse_command(["approve", "7"]) == .Some(Command.Approve { id: 7 })
     assert parse_command(["skip", "7"]) == .Some(Command.Skip { id: 7 })
     assert parse_command(["undo", "7"]) == .Some(Command.Undo { id: 7 })
+    assert parse_command(["speak", "7"]) == .Some(Command.Speak { id: 7, lang: .None })
+    assert parse_command(["speak", "7", "--lang", "hi-IN"]) == .Some(Command.Speak { id: 7, lang: .Some("hi-IN") })
     assert parse_command(["pulse", "--dir", "~/Down loads"]) == .Some(Command.Pulse { dir: "~/Down loads" })
 }
 
@@ -23,6 +25,9 @@ test "parse_command refuses malformed input" {
     assert parse_command(["approve", "0"]) is .None
     assert parse_command(["approve", "7", "8"]) is .None
     assert parse_command(["delete", "7"]) is .None
+    assert parse_command(["speak"]) is .None && parse_command(["speak", "x"]) is .None && parse_command(["speak", "0", "--lang", "hi-IN"]) is .None
+    // Odia is `od-IN` at Sarvam, and a wrong code is refused before anything is sent.
+    assert parse_command(["speak", "7", "--lang", "or-IN"]) is .None && parse_command(["speak", "7", "--lang"]) is .None
     assert parse_command(["pulse"]) is .None && parse_command(["pulse", "~/Downloads"]) is .None && parse_command(["pulse", "--dir", ""]) is .None
 }
 
@@ -30,7 +35,7 @@ test "parse_command refuses malformed input" {
 // them, not fail an assert.
 test "run_capture streams a draft from its worker, queues it and returns 0" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
-        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), SarvamMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()), DocAiMock(""), TokenFactoryRejects(500) } {
+        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), SarvamMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()), DocAiMock(""), SaarasMock(""), TokenFactoryRejects(500) } {
             assert run_capture("tell the landlord", .None, HOME) == 0
             assert Db.get_item(1)?.draft_body == "Dear landlord, the tap leaks."
         }
@@ -42,7 +47,7 @@ test "run_capture streams a draft from its worker, queues it and returns 0" {
 
 test "run_capture returns 1 when its worker fails before or during the stream" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
-        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), DocAiMock(""), TokenFactoryRejects(500) } {
+        provide { DbLive("/data/marrow.db"), FsReadLive(HOME), DocAiMock(""), SaarasMock(""), TokenFactoryRejects(500) } {
             provide { SarvamRejects(403) } { assert run_capture("x", .None, HOME) == 1 }
             assert std.sys.Stdio.Capture.stdout_text()?.is_empty()
             assert std.sys.Stdio.Capture.stderr_text()?.contains("Unauthorized")

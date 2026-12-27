@@ -1,0 +1,58 @@
+/// Plays speech through the Mac's own `afplay`. Its one file is a sound buffer in Marrow's data folder,
+/// replaced by each piece and removed after it. It can't reach a user's file: no path comes from outside.
+namespace marrow
+
+pub const AFPLAY: str = "/usr/bin/afplay"
+priv const BUFFER: str = "playback.wav"
+/// How soon a Stop is noticed.
+priv const STOP_CHECK_NS: u64 = 50_000_000
+
+/// Anything sent on `stops`, or closing it, stops the sound.
+pub shareable service Player {
+    /// Plays a WAV file to its end and returns true, or false when it was stopped.
+    fn play(wav: Vec<u8>, stops: std.sync.Channel<()>) -> bool fails { AppError };
+}
+
+pub layer PlayerLive(data_dir: str, program: str): Player needs { std.sys.Fs, std.sys.Process } {
+    fn play(wav: Vec<u8>, stops: std.sync.Channel<()>) -> bool fails { AppError } { play_file(std.path.join(data_dir, BUFFER), program, wav, stops)? }
+}
+
+/// Speaks a whole draft, piece by piece; returns false when it was stopped.
+/// shortcut: fetches each piece after the last one ends, about a second of silence; fetch ahead if drafts get long.
+pub fn speak_draft(title: str, body: str, lang: str, stops: std.sync.Channel<()>) -> bool needs { Bulbul, Player } fails { AppError } {
+    for piece in spoken_pieces(title, body) {
+        if !Player.play(Bulbul.speak(piece, lang)?, stops)? { return false }
+    }
+    true
+}
+
+priv fn is_stopped(stops: std.sync.Channel<()>) -> bool { !(stops.try_recv() is .Err(.Empty)) }
+
+priv fn play_file(path: str, program: str, wav: Vec<u8>, stops: std.sync.Channel<()>) -> bool needs { std.sys.Fs, std.sys.Process } fails { AppError } {
+    // It may have come while the piece was being made.
+    if is_stopped(stops) { return false }
+    // Atomic, so another Marrow still playing the old file isn't cut off.
+    std.sys.Fs.write_atomic(path, wav) catch { e => fail io_error(path, e) }
+    defer { let _ = try std.sys.Fs.remove(path) }
+    let cmd = std.sys.command(program)
+    std.sys.arg(mut cmd, path)
+    let quiet = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd, quiet) catch { e => fail io_error(program, e) }
+    loop {
+        let ended = child.wait_within(STOP_CHECK_NS) catch {
+            e => {
+                std.sys.IoChild.abort(move child)
+                fail io_error(program, e)
+            }
+        }
+        if ended is .Some(exit) {
+            std.sys.IoChild.abort(move child)
+            if exit is .Code { code } && code == 0 { return true }
+            fail AppError.Io { path: program.clone(), detail: "the sound couldn't be played" }
+        }
+        if is_stopped(stops) {
+            std.sys.IoChild.abort(move child)
+            return false
+        }
+    }
+}

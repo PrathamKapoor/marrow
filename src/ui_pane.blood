@@ -46,8 +46,15 @@ priv fn draw_languages(s: State, card: Card, mut v: ui.View<Msg>) {
         }
         if s.translating is .Some(work) && work.0 == card.id {
             v.text_box("working", "${language_name(work.1)}…", .Fill, .Hug, muted)
-        }
+        } else { draw_listen(s, card, mut v) }
     }
+}
+
+/// Reads the draft aloud in the language on screen, or stops it. As quiet as the languages beside it.
+priv fn draw_listen(s: State, card: Card, mut v: ui.View<Msg>) {
+    let (word, msg) = if s.speaking is .None { ("Listen", Msg.Listen { id: card.id }) } else { (if s.stopping { "Stopping…" } else { "Stop" }, Msg.StopListening) }
+    v.spacer("listen_gap", .Fixed { pt: S2 }, .Fixed { pt: S1 })
+    v.button_box("listen", word, .Fixed { pt: LISTEN_W }, .Fixed { pt: CHIP_H }, chip_style(mut v, s.speaking is .Some(_), S1), msg)
 }
 
 priv const MAX_NAME: u64 = 40
@@ -127,7 +134,7 @@ priv fn draw_empty(s: State, mut v: ui.View<Msg>) {
     let muted = text_style(mut v, body(), MUTED)
     let head = if !s.loaded { "The queue couldn't be read" } else if s.cards.is_empty() { "Queue clear" } else { "Nothing selected" }
     let words = if !s.loaded { "The line at the bottom says why." }
-        else if s.cards.is_empty() { "Type what you're putting off in the bar above. To work from a PDF or a photo, paste its path beside it." }
+        else if s.cards.is_empty() { "Type what you're putting off in the bar above. To work from a PDF, a photo or a voice memo, paste its path beside it." }
         else { "Pick a draft on the left, or press ⌘↓. No draft is written until you approve it." }
     v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(S5) }) { mut v =>
         v.col("words", ui.Box { max_w: EMPTY_MAX_W, gap: S2 }) { mut v =>

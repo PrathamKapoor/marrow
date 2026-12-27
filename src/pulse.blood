@@ -8,6 +8,8 @@ pub const PULSE_SECONDS: i64 = 3
 priv const MAX_TRIES: u64 = 3
 /// Text files longer than this are treated as data, not something to read.
 priv const MAX_TEXT_BYTES: u64 = 262_144
+/// Longer than any memo: about 25 minutes of M4A. Past this it is a podcast or a lecture, not something to do.
+priv const MAX_MEMO_BYTES: u64 = 25_000_000
 /// How much of a text file Prism sees.
 priv const TRIAGE_CHARS: u64 = 2000
 
@@ -43,7 +45,7 @@ pub fn watch_dir(dir: str, home: str, data_dir: str) -> str fails { AppError } {
 
 /// Looks once and deals with at most one new file, so a stop never waits for more than one.
 pub fn look(mut w: Watch, home: str, preview: std.sync.Sink<str>) -> Found
-    needs { FsRead, Prism, TokenFactory, SarvamApi, DocAi, Db } fails { AppError }
+    needs { FsRead, Prism, TokenFactory, SarvamApi, DocAi, Saaras, Db } fails { AppError }
 {
     let .Some(name) = next_file(mut w)? else { return .Quiet }
     let got: Result<Found, AppError> = try handle(std.path.join(w.dir, name), home, preview)
@@ -100,7 +102,7 @@ priv fn extension(name: str) -> str {
 
 /// How a file's text can be had.
 @derive(Copy, std.Eq, std.Show)
-priv enum Reader { DocumentAi, Plain, Nothing }
+priv enum Reader { DocumentAi, Speech, Plain, Nothing }
 
 /// The folder a file is sorted into, and how it is read. Code picks the folder, never a model.
 priv fn sort_of(name: str) -> (str, Reader) {
@@ -115,7 +117,8 @@ priv fn sort_of(name: str) -> (str, Reader) {
         "zip" | "tar" | "gz" | "tgz" | "7z" | "rar" => ("Archives", .Nothing)
         "dmg" | "pkg" => ("Installers", .Nothing)
         "mp4" | "mov" | "mkv" | "webm" => ("Videos", .Nothing)
-        "mp3" | "m4a" | "wav" | "flac" => ("Audio", .Nothing)
+        "mp3" | "m4a" | "wav" => ("Audio", .Speech)
+        "flac" => ("Audio", .Nothing)
         _ => ("Other", .Nothing)
     }
 }
@@ -124,8 +127,12 @@ priv const ASK: str = """
 This file just arrived and the reader has not dealt with it. If it is a message or letter that expects an answer, write that reply. Otherwise write a checklist of what the reader has to do and by when.
 """
 
+priv const ASK_MEMO: str = """
+This is a voice memo the reader recorded and has not acted on. If it says to tell or ask one person something, write the message to that person, ready to send. Otherwise write a checklist of what it says has to be done and by when.
+"""
+
 priv fn handle(path: str, home: str, preview: std.sync.Sink<str>) -> Found
-    needs { FsRead, Prism, TokenFactory, SarvamApi, DocAi, Db } fails { AppError }
+    needs { FsRead, Prism, TokenFactory, SarvamApi, DocAi, Saaras, Db } fails { AppError }
 {
     // A file that was put back by Undo, or is still waiting, was decided on already.
     for item in Db.list_items()? {
@@ -145,6 +152,14 @@ priv fn handle(path: str, home: str, preview: std.sync.Sink<str>) -> Found
         // A photo with no words in it is not an error: there is just nothing to draft from.
         text = DocAi.read_document(FsRead.read_file(path)?) catch { AppError.DocFailed { .. } => "", _ => ? }
     }
+    if reader is .Speech && size <= MAX_MEMO_BYTES {
+        // Music has nothing to act on either.
+        let heard = read_attachment(path, home) catch {
+            AppError.DocFailed { .. } => Attachment { path: path.clone(), text: "" }
+            _ => ?
+        }
+        text = heard.text
+    }
     if text.trim().is_empty() {
         let note = "Pulse found $name and couldn't tell what it is for."
         return .Review { id: propose_sort(path, folder, route, odds.review, note)?, title: name }
@@ -152,7 +167,7 @@ priv fn handle(path: str, home: str, preview: std.sync.Sink<str>) -> Found
     // Only a nicer title depends on this, so its failure must not cost the draft.
     let brief: Option<Brief> = (try quick_brief(text)).ok()
     let id = draft(Ask {
-        prompt: ASK
+        prompt: if reader is .Speech { ASK_MEMO } else { ASK }
         note: if brief is .Some(b) { "Pulse found $name. ${b.summary}" } else { "Pulse found $name." }
         title: if brief is .Some(b) { .Some(b.title.clone()) } else { .None }
         source: .Pulse

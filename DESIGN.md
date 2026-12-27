@@ -33,9 +33,9 @@ Matte and warm. No gradients, glows, shadows or glass. The reds, surfaces and te
 
 ## Layout
 
-1. **Command bar.** Prompt, optional file path, `Capture`, and one line for the running step. At its right end sit two small toggles: Pulse, and the drafting model (`105B` or `DeepSeek`). They are filled with `CONTROL` while on, never red.
-2. **Rail.** `Queue` lists what waits, newest first, one title per row. `Activity` lists what was decided, latest first, with the path as the dock showed it. A skip says "Not written". A file move has an `Undo` button until it is undone. What Pulse brought in has a `PULSE` badge.
-3. **Draft.** A header that never scrolls away, with one row of languages under it (`EN` and ten Indian languages, only for drafts that become a file), the draft, then what it was made from: the request and the text read from the file, set apart by a rule.
+1. **Command bar.** Prompt, optional path of a PDF, image or voice memo, `Capture`, and one line for the running step. At its right end sit two small toggles: Pulse, and the drafting model (`105B` or `DeepSeek`). They are filled with `CONTROL` while on, never red.
+2. **Rail.** `Queue` lists what waits, newest first, one title per row. `Activity` lists what was decided, latest first, with the path as the dock showed it. A skip says "Not written". A file move has an `Undo` button until it is undone. What Pulse brought in has a `PULSE` badge, and a captured recording a `VOICE` one.
+3. **Draft.** A header that never scrolls away, with one row of languages under it (`EN` and ten Indian languages, only for drafts that become a file) and `Listen` at its end, the draft, then what it was made from: the request and the text read from the file, set apart by a rule.
 4. **Dock.** What approving does and the exact path, beside `Skip` and `Approve`. It never scrolls away, so nothing can be approved with its effect out of sight.
 5. **Status strip.** The count, then an error or the last result, then the shortcuts.
 
@@ -47,6 +47,7 @@ Matte and warm. No gradients, glows, shadows or glass. The reds, surfaces and te
 - **A path shows its file name when it isn't being edited.** The name is a button that opens the field, so the shortened text can never be what is captured.
 - **A finished capture doesn't move the selection.** You may be reading something else.
 - **The language on screen is the one that is written.** A new translation keeps `Approve` off for 0.4 s as it lands, so a press meant for the old words misses.
+- **`Listen` is as quiet as the languages beside it**, and keeps its size as it turns into `Stop`. The sound belongs to the draft on screen: opening another draft, changing its language, deciding it or closing the window stops it.
 - **Pulse starts off and never takes the selection.** It leaves files that were already there alone, moves a file unasked only when Prism is at least 90% sure it is a chore, and never sorts a file again after `Undo`.
 - **A failed capture gives the text back**, unless you have started typing the next one.
 - **A store that can't be read never looks like an empty queue.**

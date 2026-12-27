@@ -11,10 +11,11 @@ pub enum Work {
     Capture(Job),
     Translate { id: i64, title: str, body: str, lang: str },
     Look(Watch),
+    Speak { title: str, body: str, lang: str },
 }
 
 /// As many as there are kinds of `Work`, so none waits for another.
-pub const WORKERS: u64 = 3
+pub const WORKERS: u64 = 4
 
 /// What a worker reports back. Every capture ends with one `Queued` or `Failed`, and the other kinds
 /// with one event of their own.
@@ -25,6 +26,8 @@ pub enum JobEvent {
     Failed { problem: str },
     Translated { id: i64, result: Result<Translation, AppError> },
     Looked { watch: Watch, result: Result<Found, AppError> },
+    /// The sound ended or was stopped, or there was none.
+    Spoke { result: Result<bool, AppError> },
 }
 
 @derive(Copy, std.Eq, std.Show)
@@ -55,6 +58,8 @@ pub enum Msg {
     TogglePulse,
     PulseTick,
     Translate { id: i64, lang: str },
+    Listen { id: i64 },
+    StopListening,
 }
 
 /// A pending item, ready to draw.
@@ -70,7 +75,7 @@ pub struct Card {
     /// The file as it was attached, with the home folder as "~".
     pub file_path: str,
     pub request: str,
-    /// What Document AI read, to check the draft against.
+    /// What Document AI read or Saaras heard, to check the draft against.
     pub extract: Vec<Line>,
     /// What approving does, then the exact path it does it to.
     pub action: str,
@@ -107,6 +112,10 @@ pub struct State {
     pub looking: bool = false,
     /// The translation under way: the item and the language.
     pub translating: Option<(i64, str)> = Option.None,
+    /// The draft being read aloud, and the language it is read in.
+    pub speaking: Option<(i64, str)> = Option.None,
+    /// True from a stop until the worker has let go of the sound.
+    pub stopping: bool = false,
     /// True while a `Poll` is on its way, so there is never more than one.
     pub polling: bool = false,
     pub stage: Stage = Stage.Idle,
@@ -144,7 +153,7 @@ pub fn open_state(move settings: Settings) -> State needs { Db, std.sys.Clock } 
     s
 }
 
-pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Work>, events: std.sync.Channel<JobEvent>)
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Work>, events: std.sync.Channel<JobEvent>, stops: std.sync.Channel<()>)
     needs { FsWrite, Db, std.sys.Clock }
 {
     match move msg {
@@ -180,12 +189,46 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.syn
         .TogglePulse => toggle_pulse(mut s, mut cmds, jobs)
         .PulseTick => look_again(mut s, mut cmds, jobs)
         .Translate { id, lang } => translate_card(mut s, id, lang, mut cmds, jobs)
+        .Listen { id } => listen(mut s, id, mut cmds, jobs, stops)
+        .StopListening => stop_speech(mut s, stops)
     }
+    if speech_is_stale(s) { stop_speech(mut s, stops) }
+}
+
+/// The sound belongs to the draft on screen, in its language. Once that is gone, so is its Stop button.
+priv fn speech_is_stale(s: State) -> bool {
+    let .Some(spoken) = s.speaking else { return false }
+    if s.selected != .Some(spoken.0) { return true }
+    if s.translating is .Some(work) && work.0 == spoken.0 { return true }
+    let .Some(at) = card_index(s, spoken.0) else { return true }
+    s.cards[at].lang != spoken.1
+}
+
+priv fn listen(mut s: State, id: i64, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Work>, stops: std.sync.Channel<()>) needs { Db } {
+    if s.speaking is .Some(_) { return }
+    let .Some(at) = card_index(s, id) else { return }
+    let lang = s.cards[at].lang.clone()
+    if lang.is_empty() { return }
+    quiet(mut s)
+    if !s.settings.has_key { s.problem = .Some(NO_KEY); return }
+    let item = Db.get_item(id) catch { e => { s.problem = .Some(error_line(e)); return } }
+    let (title, body) = shown_words(item)
+    // One sent as the last sound ended by itself would stop this one.
+    let _ = stops.try_recv()
+    if jobs.try_send(.Speak { title, body, lang: lang.clone() }) is .Err(_) { s.problem = .Some("Couldn't start reading aloud. Try again."); return }
+    s.speaking = .Some((id, lang))
+    keep_polling(mut s, mut cmds)
+}
+
+priv fn stop_speech(mut s: State, stops: std.sync.Channel<()>) {
+    if s.speaking is .None || s.stopping { return }
+    let _ = stops.try_send(())
+    s.stopping = true
 }
 
 /// Asks again soon, while a worker still owes an event.
 priv fn keep_polling(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.polling || !(s.is_busy() || s.looking || s.translating is .Some(_)) { return }
+    if s.polling || !(s.is_busy() || s.looking || s.translating is .Some(_) || s.speaking is .Some(_)) { return }
     s.polling = true
     cmds.after(std.time.millis(POLL_MS), .Poll)
 }
@@ -259,7 +302,7 @@ priv fn submit(mut s: State, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Work
         s.problem = .Some("The last capture is still running. Try again in a moment.")
         return
     }
-    s.reading = if file is .Some(path) { if path.ends_with(".pdf") || path.ends_with(".PDF") { "Reading PDF" } else { "Reading image" } } else { "" }
+    s.reading = if file is .Some(path) { if path.ends_with(".pdf") || path.ends_with(".PDF") { "Reading PDF" } else if audio_type(path) is .Some(_) { "Transcribing" } else { "Reading image" } } else { "" }
     s.stage = if file is .Some(_) { Stage.Reading } else { Stage.Drafting }
     s.job_fast = s.fast
     s.job = .Some(Job { prompt, file: if file is .Some(_) { .Some(s.file.clone()) } else { .None }, fast: s.fast })
@@ -308,6 +351,11 @@ pub fn apply_event(mut s: State, move event: JobEvent) needs { FsWrite, Db } {
                 s.notice = .Some("Now in ${language_name(done.lang)}. Approve writes this version.")
             } catch { e => s.problem = .Some(error_line(e)) }
             reload(mut s)
+        }
+        .Spoke { result } => {
+            s.speaking = .None
+            s.stopping = false
+            if result is .Err(e) { s.problem = .Some(error_line(e)) }
         }
         .Looked { watch, result } => {
             s.looking = false
@@ -406,12 +454,17 @@ priv fn wall_seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns 
 
 // --- What a card says ---
 
-pub fn card_of(item: Item, home: str) -> Card {
-    let path = item.source_path ?? ""
-    let (title, body) = match item.translation {
+/// The title and text in the language on screen.
+priv fn shown_words(item: Item) -> (str, str) {
+    match item.translation {
         .Some(t) => (t.title.clone(), t.body.clone())
         .None => (item.draft_title.clone(), item.draft_body.clone())
     }
+}
+
+pub fn card_of(item: Item, home: str) -> Card {
+    let path = item.source_path ?? ""
+    let (title, body) = shown_words(item)
     Card {
         id: item.id,
         title,
@@ -490,8 +543,9 @@ pub fn error_line(e: AppError) -> str {
         .TruncatedStream => "The draft stream broke off, so nothing was queued. Capture again."
         .Incomplete { finish_reason } => "The draft stopped early ($finish_reason), so nothing was queued."
         .BadPlan { detail } => "The plan can't be used: ${clipped(detail, MAX_DETAIL)}"
-        .DocFailed { status, detail } => "Couldn't read the document ($status): ${clipped(detail, MAX_DETAIL)}"
-        .DocTimeout { .. } => "Reading the document took too long. Capture again."
+        .DocFailed { status, detail } => "Couldn't read the file ($status): ${clipped(detail, MAX_DETAIL)}"
+        .DocTimeout { .. } => "Reading the file took too long. Capture again."
+        .BadLanguage { code } => "Marrow doesn't speak $code."
         .NotFound { id } => "Item $id is gone."
         .NotPending { id, status } => "Item $id is already ${std.text.show(status)}."
         .Sql { detail } => "The queue can't be read or saved: ${clipped(detail, MAX_DETAIL)}"

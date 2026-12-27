@@ -29,6 +29,11 @@ pub fn language_name(code: str) -> str {
     code.clone()
 }
 
+pub fn is_language(code: str) -> bool {
+    for l in LANGUAGES { if l.code == code { return true } }
+    false
+}
+
 pub shareable service Translate {
     /// One call. `text` is at most `MAX_CHUNK` characters.
     fn translate(text: str, from_code: str, to_code: str) -> str fails { AppError };

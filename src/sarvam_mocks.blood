@@ -66,3 +66,39 @@ pub layer TranslateEcho: Translate {
         "[$to_code] $text"
     }
 }
+
+/// Answers every recording with `text`, which mustn't be used when it is empty.
+pub layer SaarasMock(text: str): Saaras {
+    fn transcribe(_data: [u8], _mime: str) -> str fails { AppError } {
+        if text.is_empty() { fail AppError.BadReply { detail: "no recording was given" } }
+        text.clone()
+    }
+}
+
+pub layer SaarasFails(why: AppError): Saaras {
+    fn transcribe(_data: [u8], _mime: str) -> str fails { AppError } { fail why.clone() }
+}
+
+/// "Speaks" by returning "lang|text" as the sound, and refuses what the live API refuses.
+pub layer BulbulMock: Bulbul {
+    fn speak(text: str, lang: str) -> Vec<u8> fails { AppError } {
+        let _ = speech_request(text, lang)?
+        let count: u64 = 0
+        for _ in text.chars() { count += 1 }
+        if count == 0 || count > 2500 { fail status_error(400, "String should have at most 2500 characters") }
+        std.bytes.of_str("$lang|$text")
+    }
+}
+
+/// Plays nothing. `finishes` is false for a sound that was stopped.
+pub layer PlayerMock(finishes: bool): Player {
+    fn play(_wav: Vec<u8>, _stops: std.sync.Channel<()>) -> bool fails { AppError } { finishes }
+}
+
+/// Prints each sound that `BulbulMock` made, one a line.
+pub layer PlayerPrints: Player needs { std.sys.Stdio } {
+    fn play(wav: Vec<u8>, _stops: std.sync.Channel<()>) -> bool fails { AppError } {
+        std.sys.Stdio.eprintln(std.bytes.to_str(wav) catch { _ => "not text" })
+        true
+    }
+}

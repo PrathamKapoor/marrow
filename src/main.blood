@@ -22,7 +22,7 @@ pub fn main() -> u8 {
                     let pulse_dir = std.sys.Env.var("MARROW_PULSE_DIR") ?? "~/Downloads"
                     let settings = Settings { home: home.clone(), data_dir: data_dir.clone(), working_dir, has_key: !key.is_empty(), pulse_dir }
                     provide { ui.WindowHost, http.ClientFetch(http.ClientFetchConfig.default()), FsReadLive(home), FsWriteLive(home, data_dir) } {
-                        provide { SarvamLive(key), DocAiLive(key), TokenFactoryLive(key, fast_model()), PrismLive(key), TranslateLive(key) } { run_window(move settings) }
+                        provide { SarvamLive(key), DocAiLive(key), SaarasLive(key), TokenFactoryLive(key, fast_model()), PrismLive(key), TranslateLive(key), BulbulLive(key), PlayerLive(data_dir, AFPLAY) } { run_window(move settings) }
                     }
                 }
                 .Capture { prompt, file } => {
@@ -41,7 +41,7 @@ pub fn main() -> u8 {
                         })
                     }
                     provide { http.ClientFetch(http.ClientFetchConfig.default()) } {
-                        provide { SarvamLive(key), DocAiLive(key), TokenFactoryLive(key, fast_model()), FsReadLive(home) } { run_capture(prompt, document, home) }
+                        provide { SarvamLive(key), DocAiLive(key), SaarasLive(key), TokenFactoryLive(key, fast_model()), FsReadLive(home) } { run_capture(prompt, document, home) }
                     }
                 }
                 .Pulse { dir } => {
@@ -57,7 +57,17 @@ pub fn main() -> u8 {
                         }
                     }
                     provide { http.ClientFetch(http.ClientFetchConfig.default()), FsReadLive(home), FsWriteLive(home, data_dir) } {
-                        provide { SarvamLive(key), DocAiLive(key), TokenFactoryLive(key, fast_model()), PrismLive(key) } { run_pulse(watched, home) }
+                        provide { SarvamLive(key), DocAiLive(key), SaarasLive(key), TokenFactoryLive(key, fast_model()), PrismLive(key) } { run_pulse(watched, home) }
+                    }
+                }
+                .Speak { id, lang } => {
+                    let key = std.sys.Env.var("SARVAM_API_KEY") ?? ""
+                    if key.is_empty() {
+                        std.sys.Stdio.eprintln("SARVAM_API_KEY is not set")
+                        return 2
+                    }
+                    provide { http.ClientFetch(http.ClientFetchConfig.default()), PlayerLive(data_dir, AFPLAY) } {
+                        provide { TranslateLive(key), BulbulLive(key) } { run_speak(id, lang) }
                     }
                 }
                 .List => run_list()

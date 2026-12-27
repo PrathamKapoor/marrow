@@ -4,8 +4,8 @@
 namespace marrow
 
 /// Does work until `jobs` is closed. The sinks are made here because one can't move into a task.
-pub fn serve(jobs: std.sync.Channel<Work>, events: std.sync.Channel<JobEvent>, home: str)
-    needs { FsRead, SarvamApi, TokenFactory, Prism, Translate, DocAi, Db }
+pub fn serve(jobs: std.sync.Channel<Work>, events: std.sync.Channel<JobEvent>, stops: std.sync.Channel<()>, home: str)
+    needs { FsRead, SarvamApi, TokenFactory, Prism, Translate, DocAi, Saaras, Bulbul, Player, Db }
 {
     let out = events.sink()
     defer std.sync.Sink.release(move out)
@@ -20,6 +20,7 @@ pub fn serve(jobs: std.sync.Channel<Work>, events: std.sync.Channel<JobEvent>, h
         let _ = out.send(match move work {
             .Capture(job) => run_capture_job(job, out, home, preview)
             .Translate { id, title, body, lang } => JobEvent.Translated { id, result: try translate_draft(title, body, lang) }
+            .Speak { title, body, lang } => JobEvent.Spoke { result: try speak_draft(title, body, lang, stops) }
             .Look(watch) => {
                 let result: Result<Found, AppError> = try look(mut watch, home, preview)
                 JobEvent.Looked { watch: move watch, result: move result }
@@ -29,7 +30,7 @@ pub fn serve(jobs: std.sync.Channel<Work>, events: std.sync.Channel<JobEvent>, h
 }
 
 priv fn run_capture_job(job: Job, out: std.sync.Sink<JobEvent>, home: str, preview: std.sync.Sink<str>) -> JobEvent
-    needs { FsRead, SarvamApi, TokenFactory, DocAi, Db }
+    needs { FsRead, SarvamApi, TokenFactory, DocAi, Saaras, Db }
 {
     try {
         let attached: Option<Attachment> = .None
@@ -45,27 +46,33 @@ priv fn run_capture_job(job: Job, out: std.sync.Sink<JobEvent>, home: str, previ
 /// Opens the window and returns its exit status. A capture still running when the window closes is
 /// finished first, so its draft isn't lost.
 pub fn run_window(move settings: Settings) -> u8
-    needs { FsRead, FsWrite, SarvamApi, TokenFactory, Prism, Translate, DocAi, Db, std.sys.Clock, std.tasks.Tasks, ui.WindowHost }
+    needs { FsRead, FsWrite, SarvamApi, TokenFactory, Prism, Translate, DocAi, Saaras, Bulbul, Player, Db, std.sys.Clock, std.tasks.Tasks, ui.WindowHost }
 {
     let jobs = std.sync.Channel.new<Work>(WORKERS)
     let events = std.sync.Channel.new<JobEvent>(8)
+    let stops = std.sync.Channel.new<()>(1)
     let home = settings.home.clone()
     let state = open_state(move settings)
     let status = scope {
-        // One for each kind of work, so a long document never holds up a translation.
-        let drafting = fork { serve(jobs, events, home) }
-        let translating = fork { serve(jobs, events, home) }
-        let looking = fork { serve(jobs, events, home) }
-        let code = show_window(mut state, jobs, events)
+        // One for each kind of work, so neither a long document nor a draft being read aloud holds up a translation.
+        let drafting = fork { serve(jobs, events, stops, home) }
+        let translating = fork { serve(jobs, events, stops, home) }
+        let looking = fork { serve(jobs, events, stops, home) }
+        let speaking = fork { serve(jobs, events, stops, home) }
+        let code = show_window(mut state, jobs, events, stops)
+        // Silences a draft that is still being read out.
+        stops.close()
         jobs.close()
         events.close()
         std.tasks.Task.join_ok(move drafting)
         std.tasks.Task.join_ok(move translating)
         std.tasks.Task.join_ok(move looking)
+        std.tasks.Task.join_ok(move speaking)
         code
     }
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move events)
+    std.sync.Channel.release(move stops)
     status
 }
 
@@ -73,7 +80,7 @@ priv const TICK_SECONDS: i64 = 30
 priv const OPEN_FAILED: u8 = 2
 
 /// `ui.app.run` with a smallest window size, which it has no argument for.
-priv fn show_window(mut state: State, jobs: std.sync.Channel<Work>, events: std.sync.Channel<JobEvent>) -> u8
+priv fn show_window(mut state: State, jobs: std.sync.Channel<Work>, events: std.sync.Channel<JobEvent>, stops: std.sync.Channel<()>) -> u8
     needs { FsWrite, Db, std.sys.Clock, ui.WindowHost }
 {
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
@@ -93,7 +100,7 @@ priv fn show_window(mut state: State, jobs: std.sync.Channel<Work>, events: std.
             if s.pulse_on { shell.every("pulse", std.time.seconds(PULSE_SECONDS), .PulseTick) }
         },
         { _w, s, mut v => draw(s, mut v) },
-        { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds, jobs, events) },
+        { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds, jobs, events, stops) },
     ) {
         if !opened && !runner.is_open(ui.app.MAIN) { return OPEN_FAILED }
         opened = true
@@ -210,7 +217,7 @@ priv fn draw_file(s: State, mut v: ui.View<Msg>) {
         return
     }
     let style = field_style(mut v, s.file)
-    v.field("file", "PDF or image path (optional)", s.file, ui.FieldSpec { w: wide, h: tall, style }, { move text => Msg.TypedFile(move text) })
+    v.field("file", "PDF, image or audio (optional)", s.file, ui.FieldSpec { w: wide, h: tall, style }, { move text => Msg.TypedFile(move text) })
     submit_keys(s, mut v)
     v.on_input() { move e =>
         match e.kind {
@@ -316,7 +323,11 @@ priv fn badge(mut v: ui.View<Msg>, label: str, fill: u32, color: u32) {
 }
 
 /// Who brought it in: Pulse, or the person with a file or a prompt.
-priv fn source_badge(mut v: ui.View<Msg>, card: Card) { badge(mut v, if card.from_pulse { "PULSE" } else if card.from_file { "PDF" } else { "PROMPT" }, LIFTED, MUTED) }
+priv fn source_badge(mut v: ui.View<Msg>, card: Card) { badge(mut v, source_word(card), LIFTED, MUTED) }
+
+priv fn source_word(card: Card) -> str {
+    if card.from_pulse { "PULSE" } else if audio_type(card.file_name) is .Some(_) { "VOICE" } else if card.from_file { "PDF" } else { "PROMPT" }
+}
 
 priv fn draw_status(s: State, mut v: ui.View<Msg>) {
     let muted = text_style(mut v, small(), MUTED)

@@ -39,7 +39,7 @@ pub fn gate(v: Verdict) -> Route {
 priv const QUESTIONS: str = """
 {"route":{"type":"choice","instructions":"A file just landed in the person's downloads folder. What should a careful assistant do with it?","criteria":{
 "chore":"Put it away in a folder. It is an app installer, a disk image, an archive, a screenshot, wallpaper, photo, song, video, font, research paper or data export, with nothing in its name about money, forms or people waiting.",
-"review":"Show it to the person. Its name says it is a bill, invoice, notice, circular, letter, form, contract, ticket, result or message, or says too little to know what it is.",
+"review":"Show it to the person. Its name says it is a bill, invoice, notice, circular, letter, form, contract, ticket, result, message, voice memo or voice recording, or says too little to know what it is.",
 "ignore":"Leave it where it is. It is an unfinished download or a temporary system file."}},
 "matters":{"type":"noul","instructions":"Could this file carry a deadline, a payment, or a request the person has to answer?"}}
 """

@@ -1,0 +1,134 @@
+/// Sarvam Saaras client: a voice recording in, its words out. Up to 30 seconds is one call. Longer ones go
+/// through a batch job, which takes the file by a signed link.
+namespace marrow
+
+priv const LISTEN_URL: str = "https://api.sarvam.ai/speech-to-text"
+priv const BATCH_URL: str = "https://api.sarvam.ai/speech-to-text/job/v1"
+priv const SAARAS_MODEL: str = "saaras:v4"
+/// How the one-call endpoint turns down a longer recording, checked live on 27 Dec 2026.
+priv const TOO_LONG: str = "maximum limit of 30 seconds"
+/// The name a recording gets in a batch job. Its real name stays private.
+priv const BATCH_NAME: str = "recording"
+
+/// The app's whole reach into Saaras. The language is detected, and the text comes back in it.
+pub shareable service Saaras {
+    /// `mime` is what `audio_type` said about the file.
+    fn transcribe(data: [u8], mime: str) -> str fails { AppError };
+}
+
+pub layer SaarasLive(key: str): Saaras needs { http.Client, std.sys.Clock } {
+    fn transcribe(data: [u8], mime: str) -> str fails { AppError } { run_transcription(key, data, mime)? }
+}
+
+/// The type of a recording Saaras is sent, by the file's name. `None` for anything that isn't one.
+pub fn audio_type(name: str) -> Option<str> {
+    match extension(name) {
+        "wav" => .Some("audio/wav")
+        "mp3" => .Some("audio/mpeg")
+        "m4a" => .Some("audio/mp4")
+        _ => .None
+    }
+}
+
+@derive(std.Json)
+priv struct Transcript { transcript: str }
+
+pub fn decode_transcript(reply: str) -> str fails { AppError } {
+    let got = std.json.decode<Transcript>(reply) catch { e => fail bad_reply(e) }
+    let text = got.transcript.trim()
+    if text.is_empty() { fail AppError.DocFailed { status: "completed", detail: "no speech found" } }
+    text
+}
+
+priv fn run_transcription(key: str, data: [u8], mime: str) -> str needs { http.Client, std.sys.Clock } fails { AppError } {
+    let boundary = form_boundary(data)
+    let form = upload_form(data, boundary, [("model", SAARAS_MODEL), ("mode", "transcribe")], mime)
+    let reply = send_for_text(with_key(upload_request(LISTEN_URL, move form, boundary)?, key)?) catch {
+        AppError.Status { status, body } => {
+            if status == 400 && body.contains(TOO_LONG) { return transcribe_long(key, data, mime)? }
+            fail AppError.Status { status, body }
+        }
+        _ => ?
+    }
+    decode_transcript(reply)?
+}
+
+// --- Batch jobs ---
+
+@derive(std.Json)
+priv struct JobParameters { model: str, mode: str, language_code: str }
+
+@derive(std.Json)
+priv struct NewJob { job_parameters: JobParameters }
+
+@derive(std.Json)
+priv struct JobFiles { job_id: str, files: Vec<str> }
+
+@derive(std.Json)
+priv struct SignedLink { file_url: str }
+
+@derive(std.Json)
+priv struct UploadLinks { upload_urls: Map<str, SignedLink> }
+
+@derive(std.Json)
+priv struct DownloadLinks { download_urls: Map<str, SignedLink> }
+
+@derive(std.Json)
+priv struct BatchOutput { file_name: str }
+
+@derive(std.Json)
+priv struct BatchFile { state: str, error_message: Option<str>, outputs: Option<Vec<BatchOutput>> }
+
+@derive(std.Json)
+priv struct BatchState { job_state: str, error_message: Option<str>, job_details: Option<Vec<BatchFile>> }
+
+priv fn transcribe_long(key: str, data: [u8], mime: str) -> str needs { http.Client, std.sys.Clock } fails { AppError } {
+    let wanted = NewJob { job_parameters: JobParameters { model: SAARAS_MODEL, mode: "transcribe", language_code: "unknown" } }
+    let job_id = decode_job_id(send_for_text(json_post(key, BATCH_URL, std.json.encode(wanted))?)?)?
+    let files = std.json.encode(JobFiles { job_id: job_id.clone(), files: [BATCH_NAME] })
+    let offered = send_for_text(json_post(key, "$BATCH_URL/upload-files", files)?)?
+    let links = std.json.decode<UploadLinks>(offered) catch { e => fail bad_reply(e) }
+    send_recording(signed_link(links.upload_urls, BATCH_NAME)?, data, mime)?
+    let _ = send_for_text(json_post(key, "$BATCH_URL/$job_id/start", "{}")?)?
+    let output = wait_for_batch(key, job_id)?
+    let asked = std.json.encode(JobFiles { job_id: job_id.clone(), files: [output.clone()] })
+    let finished = send_for_text(json_post(key, "$BATCH_URL/download-files", asked)?)?
+    let ready = std.json.decode<DownloadLinks>(finished) catch { e => fail bad_reply(e) }
+    decode_transcript(send_for_text(plain_get(signed_link(ready.download_urls, output)?)?)?)?
+}
+
+/// A link that carries its own permission, so the key is never sent to it.
+priv fn signed_link(links: Map<str, SignedLink>, name: str) -> str fails { AppError } {
+    if links.lookup(name) is .Some(link) && link.file_url.starts_with("https://") { return link.file_url.clone() }
+    fail AppError.BadReply { detail: "no link for the recording" }
+}
+
+/// The job reads the file by this type. With another one, MP3 and M4A come back as an empty transcript.
+priv fn send_recording(url: str, data: [u8], mime: str) needs { http.Client } fails { AppError } {
+    let req = http.ClientRequest.put(url)
+        .with_bytes_body(std.slice.to_vec(data))
+        .with_timeout(http.ClientTimeout { headers_ms: UPLOAD_TIMEOUT_MS, total_ms: UPLOAD_TIMEOUT_MS })
+        .with_header("Content-Type", mime) catch { _ => fail AppError.Transport { detail: "invalid header" } }
+    let _ = send_for_text(req)?
+}
+
+/// Returns the name of the job's result once there is one.
+priv fn wait_for_batch(key: str, job_id: str) -> str needs { http.Client, std.sys.Clock } fails { AppError } {
+    for _ in 0..MAX_POLLS {
+        std.time.sleep(std.time.seconds(POLL_SECONDS))
+        let reply = get_patiently(key, "$BATCH_URL/$job_id/status")?
+        if batch_output(reply)? is .Some(name) { return name.clone() }
+    }
+    fail AppError.DocTimeout { job_id: job_id.clone() }
+}
+
+priv fn batch_output(reply: str) -> Option<str> fails { AppError } {
+    let job = std.json.decode<BatchState>(reply) catch { e => fail bad_reply(e) }
+    if job.job_state != "Completed" && job.job_state != "Failed" { return .None }
+    let detail = (job.error_message ?? "").clone()
+    for file in job.job_details ?? [] {
+        if job.job_state == "Completed" && file.outputs is .Some(outputs) && !outputs.is_empty() { return .Some(outputs[0].file_name.clone()) }
+        if detail.is_empty() { detail = (file.error_message ?? "").clone() }
+    }
+    fail AppError.DocFailed { status: "failed", detail: if detail.is_empty() { "no reason given" } else { detail.clone() } }
+}
