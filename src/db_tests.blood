@@ -73,7 +73,7 @@ test "a store made before the newer columns opens, keeps its rows and gains each
         std.sys.Fs.make_dir_all("/data")?
         let db = bsqlite.Database.open_rw("/data/marrow.db")?
         defer bsqlite.Database.close(move db)
-        let _ = db.exec(SCHEMA.replace(",\n  source_path TEXT,\n  decided_at INTEGER,\n  draft_lang TEXT", ""))?
+        let _ = db.exec(SCHEMA.replace(",\n  source_path TEXT,\n  decided_at INTEGER,\n  draft_lang TEXT,\n  drafted_by TEXT", ""))?
         let _ = db.exec("INSERT INTO items (source, raw_input, draft_title, draft_body, action_type, action_payload, created_at) VALUES ('capture','old','Old','Body','save_draft','{}',5)")?
         provide { DbLive("/data/marrow.db") } {
             assert Db.get_item(1)?.source_path is .None
@@ -96,6 +96,38 @@ test "activity lists decisions by when they were made, with the file change" {
             assert done.len() == 2
             assert done[0].item.id == 1 && done[0].op == .Some(SAVE_OP) && done[0].decided_at == .Some(20)
             assert done[1].item.id == 3 && done[1].op is .None && done[1].decided_at == .Some(10)
+        }
+    }
+}
+
+test "a refinement replaces a pending draft's words and drops translations of the old ones" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db") } {
+            let id = Db.insert_item(NewItem { drafted_by: .Some("Sarvam 105B"), ..new_item("one", Action.SaveDraft) })?
+            assert Db.get_item(id)?.drafted_by == .Some("Sarvam 105B")
+            for code in ["hi-IN", "ta-IN"] { Db.save_translation(id, Translation { lang: code.clone(), title: "t", body: "old" })? }
+            Db.save_refinement(id, "one", "short", "fast-model", .Some(Translation { lang: "hi-IN", title: "एक", body: "छोटा" }))?
+            let item = Db.get_item(id)?
+            assert item.draft_body == "short" && item.drafted_by == .Some("fast-model") && item.translation is .Some(t) && t.body == "छोटा"
+            assert !Db.choose_language(id, .Some("ta-IN"))?
+            // Once decided, the words can't change.
+            Db.skip_item(id)?
+            let late: Result<(), AppError> = try Db.save_refinement(id, "x", "x", "x", .None)
+            assert late.err() == .Some(AppError.NotPending { id, status: Status.Skipped }) && Db.get_item(id)?.draft_body == "short"
+        }
+    }
+}
+
+test "a store that once kept conversations still opens with its drafts" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db") } {
+            let id = Db.insert_item(new_item("one", Action.SaveDraft))?
+            let _ = change_at("/data/marrow.db", "CREATE TABLE turns (id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items(id), role TEXT NOT NULL, tool TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL)", [])?
+            let _ = change_at("/data/marrow.db", "INSERT INTO turns (item_id, role, tool, body, created_at) VALUES (?, 'user', '', 'x', 0)", [.Int(id)])?
+            assert Db.list_items()?.len() == 1
+            Db.save_refinement(id, "one", "new", "Sarvam 105B", .None)?
+            Db.skip_item(id)?
+            assert Db.get_item(id)?.draft_body == "new"
         }
     }
 }

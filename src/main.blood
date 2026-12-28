@@ -17,11 +17,9 @@ pub fn main() -> u8 {
             match command {
                 .Ui => {
                     let key = std.sys.Env.var("SARVAM_API_KEY") ?? ""
-                    // Empty only if the folder it was started from is gone. Then relative paths aren't found.
-                    let working_dir = from_working_dir("") catch { _ => "" }
                     let pulse_dir = std.sys.Env.var("MARROW_PULSE_DIR") ?? "~/Downloads"
-                    let settings = Settings { home: home.clone(), data_dir: data_dir.clone(), working_dir, has_key: !key.is_empty(), pulse_dir }
-                    provide { ui.WindowHost, http.ClientFetch(http.ClientFetchConfig.default()), FsReadLive(home), FsWriteLive(home, data_dir) } {
+                    let settings = Settings { home: home.clone(), data_dir: data_dir.clone(), has_key: !key.is_empty(), pulse_dir }
+                    provide { ui.WindowHost, ui.desktop.Host.Live, http.ClientFetch(http.ClientFetchConfig.default()), FsReadLive(home), FsWriteLive(home, data_dir) } {
                         provide { SarvamLive(key), DocAiLive(key), SaarasLive(key), TokenFactoryLive(key, fast_model()), PrismLive(key), TranslateLive(key), BulbulLive(key), PlayerLive(data_dir, AFPLAY) } { run_window(move settings) }
                     }
                 }

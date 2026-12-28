@@ -1,4 +1,4 @@
-/// The left rail: what waits for a decision, or what was decided.
+/// The left rail: a new task, what waits for a decision or was decided, and the two settings.
 namespace marrow
 
 /// Titles come from a model and have no limit, so they are cut before they are measured.
@@ -6,8 +6,9 @@ pub const MAX_TITLE: u64 = 160
 
 priv fn draw_rail(s: State, w: f32, mut v: ui.View<Msg>) {
     v.col("rail", ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v =>
+        draw_new(mut v)
         let tray = v.style(ui.Style { bg: ink(SURFACE), radius: RADIUS_CONTROL })
-        v.col("tabs_pad", ui.Box { pad: ui.Insets.all(S3) }) { mut v =>
+        v.col("tabs_pad", ui.Box { pad: ui.Insets.xy(S3, S2) }) { mut v =>
             v.row("tabs", ui.Box { style: tray, gap: S1, pad: ui.Insets.all(S1) }) { mut v =>
                 tab(mut v, "queue_tab", "Queue (${s.cards.len()})", s.rail, .Queue)
                 tab(mut v, "activity_tab", "Activity", s.rail, .Activity)
@@ -19,10 +20,33 @@ priv fn draw_rail(s: State, w: f32, mut v: ui.View<Msg>) {
                 for card in s.cards { queue_row(card, s.selected == .Some(card.id), s.now, w, mut v) }
             }
             .Activity => v.scroll("activity", ui.Box { h: .Fill }) { mut v =>
-                if s.entries.is_empty() { rail_note(mut v, if s.loaded { "Nothing approved or skipped yet." } else { "The activity couldn't be read." }) }
+                if s.entries.is_empty() { rail_note(mut v, if s.loaded { "Nothing approved or dismissed yet." } else { "The activity couldn't be read." }) }
                 for entry in s.entries { activity_row(entry, s.now, w, mut v) }
             }
         }
+        rule(mut v, "settings_rule")
+        draw_settings(s, mut v)
+    }
+}
+
+priv fn draw_new(mut v: ui.View<Msg>) {
+    let quiet_button = button_style(mut v, BUTTON_PAD_Y, CONTROL, CONTROL_HOVER, LIFTED, TEXT)
+    let tall = ui.Sizing.Fixed { pt: BUTTON_H }
+    v.row("new", ui.Box { gap: S2, pad: ui.Insets { left: S3, top: S2, right: S3, bottom: 0.0, specified: true } }) { mut v =>
+        v.button_box("new_task", "New task", .Fill, tall, quiet_button, .New)
+        v.button_box("attach", "Attach…", .Hug, tall, quiet_button, .Attach)
+    }
+}
+
+/// Whether Pulse watches its folder, and which model drafts and refines.
+priv fn draw_settings(s: State, mut v: ui.View<Msg>) {
+    let tall = ui.Sizing.Fixed { pt: CHIP_H }
+    let pulse = chip_style(mut v, s.pulse_on)
+    let model = chip_style(mut v, s.fast)
+    v.row("settings", ui.Box { gap: S2, align: .Center, pad: ui.Insets.xy(S3, S2) }) { mut v =>
+        v.button_box("pulse", if s.pulse_on { "Pulse on" } else { "Pulse off" }, .Hug, tall, pulse, .TogglePulse)
+        v.spacer("gap", .Fill, .Fixed { pt: BORDER })
+        v.button_box("model", if s.fast { "Model: DeepSeek" } else { "Model: 105B" }, .Fixed { pt: MODEL_W }, tall, model, .ToggleFast)
     }
 }
 

@@ -72,10 +72,11 @@ export SARVAM_API_KEY="your-key"
 ./marrow ui
 ```
 
-Type a task, add the path of a PDF, an image or a voice memo if there is one, and press Return. `⌘↵` approves the open draft, `⌘D` skips it, `⌘↑` and `⌘↓` move through the queue. The Activity tab lists what was written or skipped, with the path, and can undo a file move.
+Type a task, add a PDF, an image or a voice memo with `Attach…` if there is one, and press Return. `⌘↵` approves the open draft, `⌘D` dismisses it, `⌘↑` and `⌘↓` move through the queue, `⌘N` starts a new task. The Activity tab lists what was written or dismissed, with the path, and can undo a file move.
 
 - **Pulse** starts off. Its toggle watches `~/Downloads`, or the folder in `MARROW_PULSE_DIR`, until you close the window.
-- **Model** switches the next capture between Sarvam 105B and the Token Factory model.
+- **Refine** changes the open draft from a short instruction, such as "shorten this", before you approve it.
+- **Model** switches drafting and refining between Sarvam 105B and the Token Factory model.
 - **EN HI MR TA TE KN ML BN GU PA OR** translates the open draft. `Approve` writes the language on screen.
 - **Listen** reads the open draft aloud in the language on screen. It turns into `Stop` while it plays.
 - **Voice memos** (`.wav`, `.mp3`, `.m4a`) work wherever a PDF does. One that lands in the Pulse folder is transcribed, drafted and queued for review.
@@ -154,9 +155,9 @@ src/
   theme.blood            Design tokens
   prose.blood            Markdown to plain lines for the window
   ui_state.blood         Window state and updates
-  ui.blood               Window, command bar, status strip and the workers
-  ui_rail.blood          Queue and Activity lists
-  ui_pane.blood          Open draft and approval dock
+  ui.blood               Window, status strip and the workers
+  ui_rail.blood          New task, Queue and Activity lists, and the toggles
+  ui_pane.blood          Open draft, Refine field and approval bar
   errors.blood           Closed AppError enum
   *_tests.blood          Offline unit and integration tests
 tools/

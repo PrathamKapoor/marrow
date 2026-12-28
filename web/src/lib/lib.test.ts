@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { test } from "node:test";
+import { parseRefined } from "./refine.ts";
+import { checkDates, datesIn, sortDatedLists } from "./dates.ts";
+import { allow, guard } from "./guard.ts";
+import * as prompts from "./prompts.ts";
+import { FAST_MODEL, gate, MODEL_105B, translateDraft, VOICES } from "./sarvam.ts";
+import { advance, type RunEvent } from "./steps.ts";
+import { chunks, draftFileName, LANGUAGES, proseLines, sortOf, spokenPieces, withMarkers, writtenIn } from "./text.ts";
+
+const root = new URL("../../../src/", import.meta.url);
+const blood = readdirSync(root).filter((f) => f.endsWith(".blood")).map((f) => readFileSync(new URL(f, root), "utf8")).join("\n");
+
+test("prompts, models, voices and languages match the Mac app", () => {
+  for (const [name, text] of Object.entries(prompts)) assert.ok(blood.includes(text), `${name} drifted from src/*.blood`);
+  for (const id of [FAST_MODEL, MODEL_105B, "sarvam-prism", "sarvam-translate:v1", "saaras:v4", "bulbul:v4-flash"]) assert.ok(blood.includes(`"${id}"`), id);
+  for (const [lang, voice] of Object.entries(VOICES)) assert.ok(blood.includes(`"${lang}" => .Some("${voice}")`), lang);
+  for (const l of LANGUAGES) assert.ok(blood.includes(`code: "${l.code}", label: "${l.label}", name: "${l.name}"`), l.code);
+});
+
+test("the gate moves a file unasked only when Prism is sure and nothing in it matters", () => {
+  assert.equal(gate({ chore: 0.9, review: 0.1, ignore: 0, matters: 0.2 }), "auto");
+  assert.equal(gate({ chore: 0.89, review: 0.11, ignore: 0, matters: 0 }), "review");
+  assert.equal(gate({ chore: 0.99, review: 0.01, ignore: 0, matters: 0.21 }), "review");
+  assert.equal(gate({ chore: 0, review: 0.05, ignore: 0.95, matters: 0 }), "snooze");
+});
+
+test("dates are read in ranges, with ordinals, and across a year end", () => {
+  assert.deepEqual(datesIn("4 March 2031, May 5, 2027 and 3rd Jan 2028"), [20310304, 20270505, 20280103]);
+  assert.deepEqual(datesIn("30 December to 2 January 2028"), [20271230, 20280102]);
+  assert.deepEqual(datesIn("22 and 23 January 2027"), [20270122]);
+  assert.deepEqual(datesIn("on 5 March, at 5 pm"), []);
+});
+
+test("dated lists are sorted and keep their numbers in order", () => {
+  assert.equal(
+    sortDatedLists("From the notice.\n1. 28 February 2027: Pay\n2. Pack\n3. 31 January 2027: Sign\n\nEnd"),
+    "From the notice.\n1. 31 January 2027: Sign\n2. 28 February 2027: Pay\n3. Pack\n\nEnd",
+  );
+});
+
+test("a date the draft lost comes back from the document, and a letter is left alone", () => {
+  const doc = "Sign by 1 May 2027. Pay by 3 May 2027. Rs. 620 is due on 9 May 2027.";
+  const list = "1. 1 May 2027: Sign\n2. 3 May 2027: Pay";
+  assert.equal(checkDates(list, doc), `${list}\n\n## Also in the document\n- Rs. 620 is due on 9 May 2027.`);
+  assert.equal(checkDates("I will pay by 3 May 2027.", doc), "I will pay by 3 May 2027.");
+});
+
+test("chunks lose nothing and break at lines", () => {
+  const text = "one two\nthree four\nfive";
+  assert.deepEqual(chunks(text, 12), ["one two\n", "three four\n", "five"]);
+  assert.equal(chunks("ಕ".repeat(25), 10).join(""), "ಕ".repeat(25));
+});
+
+test("a translation gets its list marks back, unless its lines don't pair up", () => {
+  assert.equal(withMarkers("1. a\n2. b", "क\nख"), "1. क\n2. ख");
+  assert.equal(withMarkers("1. a\n2. b", "क ख"), "क ख");
+  assert.equal(writtenIn("ଦୟାକରି pay"), "od-IN");
+  assert.equal(writtenIn("Pay the bill"), "en-IN");
+});
+
+test("drafts are shown and spoken without Markdown marks", () => {
+  assert.deepEqual(proseLines("## To do\n1. **Pay** the _bill_\n- [x](http://a.b)\n---"), [
+    { kind: "heading", marker: "", text: "To do" },
+    { kind: "item", marker: "1.", text: "Pay the _bill_" },
+    { kind: "item", marker: "•", text: "x" },
+  ]);
+  assert.deepEqual(spokenPieces("Bill", "* * *\n1. Pay"), ["Bill\n1. Pay"]);
+  assert.equal(draftFileName("Pay: बिल/2027"), "pay-बिल-2027.md");
+  assert.deepEqual(sortOf("a.ZIP"), { folder: "Archives", reader: "none" });
+});
+
+test("a visitor is stopped at the limit, and other sites are refused", () => {
+  for (let i = 0; i < 12; i++) assert.ok(allow("capture", "1.2.3.4", 0));
+  assert.equal(allow("capture", "1.2.3.4", 1), false);
+  assert.ok(allow("capture", "5.6.7.8", 1));
+  assert.ok(allow("capture", "1.2.3.4", 10 * 60_000));
+  const from = (origin?: string) => new Request("http://marrow.test/api/speak", { headers: { host: "marrow.test", ...(origin && { origin }) } });
+  assert.throws(() => guard("speak", from("https://elsewhere.test")), /its own page/);
+  assert.throws(() => guard("speak", from()), /its own page/);
+  assert.doesNotThrow(() => guard("speak", from("http://marrow.test")));
+});
+
+test("a run's steps follow its events, and a failure only marks the call that was running", () => {
+  const start = (id: number): RunEvent => ({ type: "start", id, tool: "Prism", doing: "Sorting", input: "a.zip" });
+  const done = advance(advance([], start(1)), { type: "done", id: 1, ms: 62, result: "A chore" });
+  assert.deepEqual(done, [{ id: 1, tool: "Prism", status: "done", words: "A chore", input: "a.zip", output: undefined, ms: 62 }]);
+  assert.deepEqual(advance(advance(done, start(2)), { type: "failed", error: "" }).map((s) => s.status), ["done", "failed"]);
+});
+
+test("a line Translate adds above a bare list is dropped, and a real one stays", () => {
+  assert.equal(withMarkers("1. Pay\n2. Submit", "Translation in Odia:\n1. A\n2. B"), "1. A\n2. B");
+  assert.equal(withMarkers("From it:\n1. Pay", "C:\n1. A"), "C:\n1. A");
+});
+
+test("a revision is read as a new draft or an answer, and anything else is refused", () => {
+  assert.deepEqual(parseRefined("DRAFT Pay dues\n\n1. Pay\n"), { reply: "", title: "Pay dues", body: "1. Pay" });
+  assert.equal(parseRefined("DRAFT\n\nPay and submit\n1. Pay")?.title, "Pay and submit");
+  assert.equal(parseRefined("DRAFT\n1. Pay\n2. Submit")?.body, "1. Pay\n2. Submit");
+  assert.deepEqual(parseRefined("**ANSWER**\nOn 31 January."), { reply: "On 31 January.", title: "", body: "" });
+  for (const bad of ["1. Pay", "DRAFT Pay dues", "ANSWER"]) assert.equal(parseRefined(bad), null);
+});
+
+test("a date that opens a sentence is not listed again as left out", () => {
+  const draft = "1. 23 January 2027: submit it.\n2. 29 January 2027: give the form.";
+  const made = checkDates(draft, "23 January 2027: submit it. Others wait from 1 February 2027. 29 January 2027: give the form.");
+  assert.equal(made, `${draft}\n\n## Also in the document\n- Others wait from 1 February 2027.`);
+});
+
+test("a translation with an added item is done again line by line", async (t) => {
+  process.env.SARVAM_API_KEY ??= "test";
+  const added = (input: string) => (input.includes("\n") ? `${input}\n3. Made up` : input);
+  t.mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => Response.json({ translated_text: added(JSON.parse(String(init.body)).input).replaceAll("Pay", "भरें") }));
+  const { body } = await translateDraft({ title: "Dues", body: "1. Pay water\n2. Pay rent" }, "hi-IN");
+  assert.equal(body, "1. भरें water\n2. भरें rent");
+});

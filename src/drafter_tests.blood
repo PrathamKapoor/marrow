@@ -28,6 +28,7 @@ priv layer DbStub: Db {
     fn finish_undo(id: i64) fails { AppError } { fail AppError.NotFound { id } }
     fn save_translation(id: i64, _t: Translation) fails { AppError } { fail AppError.NotFound { id } }
     fn choose_language(id: i64, _lang: Option<str>) -> bool fails { AppError } { fail AppError.NotFound { id } }
+    fn save_refinement(id: i64, _title: str, _body: str, _drafted_by: str, _translation: Option<Translation>) fails { AppError } { fail AppError.NotFound { id } }
 }
 
 /// Says one regular file exists and nothing else does.
@@ -196,6 +197,94 @@ test "a voice memo is never asked for a date of its own, or answered like a lett
                 provide { ChecksPrompt("prose", "confirm it later", "square brackets there") } { assert capture_any("x", .Some("~/a.pdf")).is_ok() }
             }
             provide { OneFile("/Users/me/a.pdf"), ChecksPrompt("prose", "Regards", "<document path") } { assert capture_any("x", .None).is_ok() }
+        }
+    }
+}
+
+// --- Refining ---
+
+/// Answers one request, and fails unless what it is sent holds every one of `wanted`.
+priv layer Refines(reply: str, title: str, draft: str, wanted: Vec<str>): SarvamApi {
+    fn complete(body: str) -> str fails { AppError } {
+        for words in wanted { if !body.contains(words) { fail AppError.BadReply { detail: "the model wasn't told: $words" } } }
+        std.json.encode(Revision { kind: if draft.is_empty() { "answer" } else { "change" }, reply: reply.clone(), title: title.clone(), draft: draft.clone() })
+    }
+    fn stream(_body: str, _preview: std.sync.Sink<str>) -> str fails { AppError } { fail AppError.BadReply { detail: "a refinement isn't streamed" } }
+}
+
+/// Refines with 105B, where using the Token Factory at all is a failure.
+priv fn refine_quietly(id: i64, request: str) -> Result<Refined, AppError> needs { SarvamApi, Db } {
+    provide { TokenFactoryRejects(500), TranslateEcho } { try refine(id, request, false) }
+}
+
+test "each refinement changes the draft in place, from the file and the words as they are now" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), OneFile("/Users/me/a.pdf"), DocAiMock("Due 2 Jan") } {
+            let .Ok(id) = provide { SarvamMock(plan_reply("save_draft", "", ""), EVENTS.to_vec()) } { capture_with("tell the landlord", .Some("~/a.pdf")) } else { assert false; return }
+            assert Db.get_item(id)?.drafted_by == .Some("Sarvam 105B")
+            provide { Refines("Shorter now.", "Letter to landlord", "The tap leaks.", ["tell the landlord", "Due 2 Jan", "Dear landlord, the tap leaks.", "Request: shorten this"]) } {
+                assert refine_quietly(id, "shorten this").ok() == .Some(Refined { changed: true, reply: "Shorter now." })
+            }
+            provide { Refines("More polite.", "", "Please note that the tap leaks.", ["<draft>\\nThe tap leaks.", "Request: make it more polite"]) } {
+                assert refine_quietly(id, "make it more polite").ok() is .Some(_)
+            }
+            let item = Db.get_item(id)?
+            // It gave no title, so the last one stays.
+            assert item.draft_body == "Please note that the tap leaks." && item.draft_title == "Letter to landlord"
+            assert item.status is .Pending && item.action == Action.SaveDraft && Db.list_items()?.len() == 1
+        }
+    }
+}
+
+test "a question, a detail nobody gave, or the same words again leave the draft untouched" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db") } {
+            let id = Db.insert_item(new_item("one", Action.SaveDraft))?
+            Db.save_translation(id, Translation { lang: "hi-IN", title: "एक", body: "नमस्ते" })?
+            let before = Db.get_item(id)?
+            provide { Refines("Which UPI ID should I add?", "", "", []) } {
+                assert refine_quietly(id, "add the UPI ID").ok() == .Some(Refined { changed: false, reply: "Which UPI ID should I add?" })
+            }
+            // The model claims a change it didn't make.
+            provide { Refines("I made it more polite.", "one", before.draft_body, []) } {
+                assert refine_quietly(id, "make it more polite").ok() == .Some(Refined { changed: false, reply: NOT_CHANGED })
+            }
+            assert Db.get_item(id)? == before
+        }
+    }
+}
+
+test "the language on screen is translated again, and the Token Factory switch covers refining" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), TranslateEcho, SarvamRejects(500) } {
+            let id = Db.insert_item(NewItem { draft_body: "A long letter", ..new_item("one", Action.SaveDraft) })?
+            for code in ["hi-IN", "ta-IN"] { Db.save_translation(id, Translation { lang: code.clone(), title: "t", body: "old" })? }
+            let reply = r#"{"choices":[{"finish_reason":"stop","message":{"content":"{\"kind\":\"change\",\"title\":\"one\",\"draft\":\"A letter\",\"reply\":\"Done.\"}"}}]}"#
+            provide { TokenFactoryMock(reply, []) } { let _ = refine(id, "shorten this", true)? }
+            let item = Db.get_item(id)?
+            assert item.draft_body == "A letter" && item.drafted_by == .Some("fast-model")
+            assert item.translation == .Some(Translation { lang: "ta-IN", title: "[ta-IN] one", body: "[ta-IN] A letter" })
+            assert !Db.choose_language(id, .Some("hi-IN"))?
+        }
+    }
+}
+
+test "a refinement that fails, or is about a move or a decided draft, changes nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db") } {
+            let id = Db.insert_item(new_item("one", Action.SaveDraft))?
+            let move_id = Db.insert_item(new_item("two", Action.MoveFile { src: "/h/a.pdf", dst: "/h/b.pdf" }))?
+            let before = Db.get_item(id)?
+            provide { SarvamRejects(403) } { assert refine_quietly(id, "x").err() == .Some(AppError.Unauthorized { status: 403 }) }
+            provide { Refines("", "one", "", []) } { assert refine_quietly(id, "x").err() is .Some(AppError.BadReply { .. }) }
+            provide { SarvamMock(plan_reply("save_draft", "", ""), []) } { assert refine_quietly(id, "x").err() is .Some(AppError.BadReply { .. }) }
+            assert Db.get_item(id)? == before
+            provide { Refines("Moved it to ~/.ssh.", "two", "Move it elsewhere", []) } {
+                assert refine_quietly(move_id, "x").err() is .Some(AppError.BadPlan { .. })
+                assert Db.get_item(move_id)?.action == Action.MoveFile { src: "/h/a.pdf", dst: "/h/b.pdf" }
+                Db.skip_item(id)?
+                assert refine_quietly(id, "x").err() == .Some(AppError.NotPending { id, status: Status.Skipped })
+            }
         }
     }
 }

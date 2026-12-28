@@ -1,5 +1,5 @@
-/// The macOS window: a command bar over the rail and the open draft, and a status strip. The panes are in
-/// ui_rail.blood and ui_pane.blood, and DESIGN.md has the reasons.
+/// The macOS window: the rail, the open draft and a status strip. The panes are in ui_rail.blood
+/// and ui_pane.blood, and DESIGN.md has the reasons.
 /// A worker task does all network calls, so the window never waits on one.
 namespace marrow
 
@@ -21,6 +21,7 @@ pub fn serve(jobs: std.sync.Channel<Work>, events: std.sync.Channel<JobEvent>, s
             .Capture(job) => run_capture_job(job, out, home, preview)
             .Translate { id, title, body, lang } => JobEvent.Translated { id, result: try translate_draft(title, body, lang) }
             .Speak { title, body, lang } => JobEvent.Spoke { result: try speak_draft(title, body, lang, stops) }
+            .Refine { id, request, fast } => JobEvent.Refined { id, result: try refine(id, request, fast) }
             .Look(watch) => {
                 let result: Result<Found, AppError> = try look(mut watch, home, preview)
                 JobEvent.Looked { watch: move watch, result: move result }
@@ -46,7 +47,7 @@ priv fn run_capture_job(job: Job, out: std.sync.Sink<JobEvent>, home: str, previ
 /// Opens the window and returns its exit status. A capture still running when the window closes is
 /// finished first, so its draft isn't lost.
 pub fn run_window(move settings: Settings) -> u8
-    needs { FsRead, FsWrite, SarvamApi, TokenFactory, Prism, Translate, DocAi, Saaras, Bulbul, Player, Db, std.sys.Clock, std.tasks.Tasks, ui.WindowHost }
+    needs { FsRead, FsWrite, SarvamApi, TokenFactory, Prism, Translate, DocAi, Saaras, Bulbul, Player, Db, std.sys.Clock, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host }
 {
     let jobs = std.sync.Channel.new<Work>(WORKERS)
     let events = std.sync.Channel.new<JobEvent>(8)
@@ -59,6 +60,7 @@ pub fn run_window(move settings: Settings) -> u8
         let translating = fork { serve(jobs, events, stops, home) }
         let looking = fork { serve(jobs, events, stops, home) }
         let speaking = fork { serve(jobs, events, stops, home) }
+        let refining = fork { serve(jobs, events, stops, home) }
         let code = show_window(mut state, jobs, events, stops)
         // Silences a draft that is still being read out.
         stops.close()
@@ -68,6 +70,7 @@ pub fn run_window(move settings: Settings) -> u8
         std.tasks.Task.join_ok(move translating)
         std.tasks.Task.join_ok(move looking)
         std.tasks.Task.join_ok(move speaking)
+        std.tasks.Task.join_ok(move refining)
         code
     }
     std.sync.Channel.release(move jobs)
@@ -81,7 +84,7 @@ priv const OPEN_FAILED: u8 = 2
 
 /// `ui.app.run` with a smallest window size, which it has no argument for.
 priv fn show_window(mut state: State, jobs: std.sync.Channel<Work>, events: std.sync.Channel<JobEvent>, stops: std.sync.Channel<()>) -> u8
-    needs { FsWrite, Db, std.sys.Clock, ui.WindowHost }
+    needs { FsWrite, Db, std.sys.Clock, ui.WindowHost, ui.desktop.Host }
 {
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
@@ -119,26 +122,22 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         v.key(.Down, ui.Mods { cmd: true }, .Step { down: true })
         v.key(.Up, ui.Mods { cmd: true }, .Step { down: false })
+        v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .New)
         v.spacer("title_bar", .Fill, .Fixed { pt: TITLE_BAR_H })
-        v.col("top", ui.Box { gap: S2, pad: ui.Insets.xy(S4, S2) }) { mut v =>
-            draw_command_bar(s, mut v)
-            draw_pipeline(s, mut v)
-        }
-        rule(mut v, "top_rule")
         // Side by side, never one inside the other, so each scrolls under the pointer on its own.
         v.row("panes", ui.Box { h: .Fill }) { mut v =>
             let rail_w = std.num.clamp(v.width() * RAIL_SHARE, RAIL_MIN_W, RAIL_MAX_W)
             draw_rail(s, rail_w, mut v)
             v.rect("divider", ui.Box { w: .Fixed { pt: BORDER }, h: .Fill, style: v.style(ui.Style { bg: ink(HAIRLINE) }) })
-            draw_pane(s, mut v)
+            draw_pane(s, v.width() - rail_w - BORDER, mut v)
         }
         rule(mut v, "bottom_rule")
         draw_status(s, mut v)
     }
 }
 
-/// Where the keyboard goes when the short file name is clicked.
-pub fn file_field() -> ui.Id { ui.Id.root().child("root").child("top").child("bar").child("file") }
+/// Where a new task is typed.
+pub fn prompt_field() -> ui.Id { ui.Id.root().child("root").child("panes").child("pane").child("ask").child("line").child("prompt") }
 
 priv fn rule(mut v: ui.View<Msg>, key: str) {
     v.rect(key, ui.Box { h: .Fixed { pt: BORDER }, style: v.style(ui.Style { bg: ink(HAIRLINE) }) })
@@ -177,57 +176,6 @@ priv fn button_style(mut v: ui.View<Msg>, pad_y: f32, fill: u32, hover: u32, pre
     })
 }
 
-priv fn draw_command_bar(s: State, mut v: ui.View<Msg>) {
-    let prompt_style = field_style(mut v, s.prompt)
-    // Brighter once it can be used, but never red: that is for Approve.
-    let ready = s.can_capture()
-    let button = v.style(ui.Style {
-        bg: ink(if ready { CONTROL } else { SURFACE })
-        hover_bg: ink(if ready { CONTROL_HOVER } else { SURFACE })
-        pressed_bg: ink(if ready { LIFTED } else { SURFACE })
-        border: ink(if ready { BORDER_ACTIVE } else { HAIRLINE })
-        border_w: BORDER
-        color: ink(if ready { TEXT } else { MUTED })
-        radius: RADIUS_CONTROL
-        pad: ui.Insets.xy(S3, CONTROL_PAD_Y)
-        font: strong()
-        text_align: .Some(.Center)
-    })
-    let tall = ui.Sizing.Fixed { pt: CONTROL_H }
-    v.row("bar", ui.Box { gap: S2, align: .Center }) { mut v =>
-        v.field("prompt", "What are you putting off?", s.prompt, ui.FieldSpec { h: tall, style: prompt_style }, { move text => Msg.TypedPrompt(move text) })
-        submit_keys(s, mut v)
-        draw_file(s, mut v)
-        v.button_box("capture", "Capture", .Hug, tall, button, .Submit)
-    }
-}
-
-/// The path field, or the file's name once the keyboard is elsewhere. The name is a separate button, so
-/// a shortened path can never be what gets captured.
-priv fn draw_file(s: State, mut v: ui.View<Msg>) {
-    let wide = ui.Sizing.Fixed { pt: PATH_FIELD_W }
-    let tall = ui.Sizing.Fixed { pt: CONTROL_H }
-    if !s.file.trim().is_empty() && !s.file_open {
-        let chip = v.style(ui.Style {
-            bg: ink(SURFACE), hover_bg: ink(LIFTED), border: ink(BORDER_ACTIVE), border_w: BORDER, radius: RADIUS_CONTROL
-            pad: ui.Insets.xy(S3, CONTROL_PAD_Y), color: ink(TEXT), font: body(), text_align: .Some(.Left)
-        })
-        let name = fit(mut v, last_part(file_path(s.file, "") ?? s.file), PATH_FIELD_W - 2.0 * S3, body(), FILE_END)
-        v.button_box("file_name", name, wide, tall, chip, .EditFile)
-        return
-    }
-    let style = field_style(mut v, s.file)
-    v.field("file", "PDF, image or audio (optional)", s.file, ui.FieldSpec { w: wide, h: tall, style }, { move text => Msg.TypedFile(move text) })
-    submit_keys(s, mut v)
-    v.on_input() { move e =>
-        match e.kind {
-            .Focus => .Send(.FileFocus { on: true })
-            .Blur => .Send(.FileFocus { on: false })
-            _ => .Pass
-        }
-    }
-}
-
 /// File names tell apart by their end, so this many characters of it always show.
 pub const FILE_END: u64 = 12
 /// Text measures a little wider once it is drawn.
@@ -261,46 +209,6 @@ pub fn elided(text: str, count: u64, keep: u64, keep_end: u64) -> str {
     out
 }
 
-/// Return captures. So does ⌘Return while a prompt is waiting: there it must not approve a draft.
-priv fn submit_keys(s: State, mut v: ui.View<Msg>) {
-    v.on_key(.Enter, ui.Mods {}, .Submit)
-    if !s.prompt.trim().is_empty() { v.on_key(.Enter, ui.Mods { cmd: true }, .Submit) }
-}
-
-/// The row keeps its height when nothing runs, so the panes don't jump.
-priv fn draw_pipeline(s: State, mut v: ui.View<Msg>) {
-    let quiet_text = text_style(mut v, small(), MUTED)
-    let live_text = text_style(mut v, small(), TEXT)
-    let ready_text = text_style(mut v, small(), SAGE)
-    let dot = v.style(ui.Style { bg: ink(match s.stage { .Ready => SAGE, .Idle => HAIRLINE, _ => BLOOD }), corners: .Circle })
-    v.row("pipeline", ui.Box { h: .Fixed { pt: PIPELINE_H }, gap: S2, align: .Center }) { mut v =>
-        v.rect("dot", ui.Box { w: .Fixed { pt: DOT }, h: .Fixed { pt: DOT }, style: dot })
-        if s.stage is .Idle {
-            v.text_box("idle", "Idle", .Fill, .Hug, quiet_text)
-            draw_toggles(s, mut v)
-            return
-        }
-        if !s.reading.is_empty() {
-            v.text("reading", s.reading, if s.stage is .Reading { live_text } else { quiet_text })
-            v.text("arrow_1", "→", quiet_text)
-        }
-        v.text("drafting", if s.job_fast { "Drafting (DeepSeek)" } else { "Drafting (105B)" }, if s.stage is .Drafting { live_text } else { quiet_text })
-        v.text("arrow_2", "→", quiet_text)
-        v.text_box("ready", "Ready", .Fill, .Hug, if s.stage is .Ready { ready_text } else { quiet_text })
-        draw_toggles(s, mut v)
-    }
-}
-
-/// The two settings: whether Pulse watches its folder, and which model drafts the next capture.
-priv fn draw_toggles(s: State, mut v: ui.View<Msg>) {
-    let tall = ui.Sizing.Fixed { pt: CHIP_H }
-    let pulse = chip_style(mut v, s.pulse_on)
-    let model = chip_style(mut v, s.fast)
-    let folder = fit(mut v, from_home(s.settings.pulse_dir, s.settings.home), PATH_FIELD_W, small(), FILE_END)
-    v.button_box("pulse", if s.pulse_on { "Pulse on  ·  $folder" } else { "Pulse off" }, .Hug, tall, pulse, .TogglePulse)
-    v.button_box("model", if s.fast { "Model: DeepSeek" } else { "Model: 105B" }, .Hug, tall, model, .ToggleFast)
-}
-
 /// A small text button, filled while it is on.
 priv fn chip_style(mut v: ui.View<Msg>, on: bool, pad: f32 = S2) -> ui.StyleId {
     v.style(ui.Style {
@@ -329,17 +237,24 @@ priv fn source_word(card: Card) -> str {
     if card.from_pulse { "PULSE" } else if audio_type(card.file_name) is .Some(_) { "VOICE" } else if card.from_file { "PDF" } else { "PROMPT" }
 }
 
+priv fn stage_line(s: State, job: Job) -> str {
+    if s.stage is .Reading { "${s.reading}…" } else if job.fast { "Drafting (DeepSeek)…" } else { "Drafting (105B)…" }
+}
+
 priv fn draw_status(s: State, mut v: ui.View<Msg>) {
     let muted = text_style(mut v, small(), MUTED)
     let error = text_style(mut v, small(), AMBER)
     let safe = text_style(mut v, small(), SAGE)
     v.row("status", ui.Box { min_h: STATUS_H, gap: S3, align: .Center, pad: ui.Insets.xy(S4, S1) }) { mut v =>
-        v.text("count", "${s.cards.len()} pending", muted)
+        if s.job is .Some(job) {
+            v.rect("dot", ui.Box { w: .Fixed { pt: DOT }, h: .Fixed { pt: DOT }, style: v.style(ui.Style { bg: ink(BLOOD), corners: .Circle }) })
+            v.text("stage", stage_line(s, job), text_style(mut v, small(), TEXT))
+        } else { v.text("count", "${s.cards.len()} pending", muted) }
         if s.problem is .Some(problem) {
             badge(mut v, "ERR", AMBER_FILL, AMBER)
             v.text_box("problem", problem, .Fill, .Hug, error)
         } else { v.text_box("notice", s.notice ?? "", .Fill, .Hug, safe) }
-        if s.selected is .Some(_) { v.text("hint", "⌘↵ approve  ·  ⌘D skip  ·  ⌘↑↓ select", muted) }
+        if s.selected is .Some(_) { v.text("hint", "⌘↵ approve  ·  ⌘D dismiss  ·  ⌘↑↓ select  ·  ⌘N new", muted) }
         else if !s.cards.is_empty() { v.text("hint", "⌘↓ select", muted) }
     }
 }

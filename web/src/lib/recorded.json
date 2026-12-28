@@ -1,0 +1,185 @@
+{
+ "on": "2026-12-27",
+ "latency": {
+  "Prism": {
+   "median": 62,
+   "runs": 5
+  },
+  "Saaras": {
+   "median": 300,
+   "runs": 5
+  },
+  "Document AI": {
+   "median": 1234,
+   "runs": 5
+  },
+  "Sarvam 105B": {
+   "median": 403,
+   "runs": 5
+  },
+  "Token Factory": {
+   "median": 509,
+   "runs": 5
+  },
+  "Bulbul": {
+   "median": 697,
+   "runs": 11
+  },
+  "Translate": {
+   "median": 703,
+   "runs": 10
+  }
+ },
+ "run": {
+  "steps": [
+   {
+    "id": 1,
+    "tool": "Document AI",
+    "status": "done",
+    "words": "Read 1017 characters",
+    "input": "society-circular.pdf",
+    "ms": 1304
+   },
+   {
+    "id": 2,
+    "tool": "Sarvam 105B",
+    "status": "done",
+    "words": "Planned a list",
+    "input": "The request and society-circular.pdf",
+    "output": "{\n  \"title\": \"Society circular action checklist\",\n  \"shape\": \"list\",\n  \"action\": \"save_draft\",\n  \"src\": \"\",\n  \"dst\": \"\"\n}",
+    "ms": 160
+   },
+   {
+    "id": 4,
+    "tool": "Token Factory",
+    "status": "done",
+    "words": "Named it \"Store water, pay dues, submit vehicle papers\"",
+    "input": "society-circular.pdf",
+    "output": "The Gulmohar Court Residents' Society circular announces a water cut on 16 January 2027 and sets January deadlines for maintenance dues, parking stickers and proxy forms.",
+    "ms": 518
+   },
+   {
+    "id": 3,
+    "tool": "Sarvam 105B",
+    "status": "done",
+    "words": "Wrote 140 words",
+    "input": "The request and society-circular.pdf",
+    "ms": 403
+   }
+  ],
+  "title": "Store water, pay dues, submit vehicle papers",
+  "body": "From the society circular:\n\n1. 15 January 2027: store enough water in the evening for the next day\n2. 16 January 2027: no water supply from 9:00 am to 5:00 pm, while the overhead and underground tanks are cleaned\n3. 20 January 2027: last day to pay the January to March maintenance of Rs 7,500, by UPI or by cheque at the society office. A late fee of Rs 250 is added after that date\n4. 23 January 2027: last day to submit a copy of your vehicle registration for the new parking sticker. Vehicles without one stay outside from 1 February 2027\n5. 29 January 2027: last day to give a signed proxy form to the office, if you can't attend the annual general meeting\n6. 31 January 2027: annual general meeting at 11:00 am in the community hall"
+ },
+ "files": [
+  {
+   "name": "wallpaper-pack.zip",
+   "size": 480000,
+   "odds": {
+    "chore": 0.9342557787895203,
+    "review": 0.04940393567085266,
+    "ignore": 0.016340235248208046,
+    "matters": 0.03379517421126366
+   },
+   "folder": "Archives",
+   "route": "auto"
+  },
+  {
+   "name": "electricity-bill-january.pdf",
+   "size": 210000,
+   "odds": {
+    "chore": 0.05405525118112564,
+    "review": 0.9225081205368042,
+    "ignore": 0.02343657985329628,
+    "matters": 0.7824768424034119
+   },
+   "folder": "PDFs",
+   "route": "review"
+  },
+  {
+   "name": "film.mp4.crdownload",
+   "size": 91000000,
+   "odds": {
+    "chore": 0.013056568801403046,
+    "review": 0.015497726388275623,
+    "ignore": 0.971445620059967,
+    "matters": 0.03513062000274658
+   },
+   "folder": "Other",
+   "route": "snooze"
+  }
+ ],
+ "lines": {
+  "en-IN": "The water tank will be cleaned on 16 January. Store enough water the evening before.",
+  "hi-IN": "पानी की टंकी 16 जनवरी को साफ़ की जाएगी। पिछली शाम को पर्याप्त पानी भरकर रखें।",
+  "mr-IN": "पाण्याची टाकी 16 जानेवारीला स्वच्छ केली जाईल. आदल्या संध्याकाळी पुरेसे पाणी साठवून ठेवा.",
+  "ta-IN": "ஜனவரி 16 அன்று தண்ணீர் தொட்டி சுத்தம் செய்யப்படும். அதற்கு முந்தைய மாலை போதுமான தண்ணீர் சேமித்து வைக்கவும்.",
+  "te-IN": "నీటి తొట్టిని జనవరి 16న శుభ్రం చేస్తారు. ముందు రోజు సాయంత్రం తగినంత నీరు నిల్వ చేయండి.",
+  "kn-IN": "ಜನವರಿ 16 ರಂದು ನೀರಿನ ಟ್ಯಾಂಕ್ ಅನ್ನು ಸ್ವಚ್ಛಗೊಳಿಸಲಾಗುವುದು. ಹಿಂದಿನ ಸಂಜೆ ಸಾಕಷ್ಟು ನೀರನ್ನು ಸಂಗ್ರಹಿಸಿ.",
+  "ml-IN": "ജനുവരി 16-ന് വാട്ടർ ടാങ്ക് വൃത്തിയാക്കും. തലേന്ന് വൈകുന്നേരം ആവശ്യത്തിന് വെള്ളം സംഭരിക്കുക.",
+  "bn-IN": "16ই জানুয়ারি জলের ট্যাঙ্কটি পরিষ্কার করা হবে। আগের সন্ধ্যায় যথেষ্ট জল ভরে রাখুন।",
+  "gu-IN": "પાણીની ટાંકી 16 જાન્યુઆરીએ સાફ કરવામાં આવશે. આગલી સાંજે પૂરતું પાણી ભરી રાખો.",
+  "pa-IN": "ਪਾਣੀ ਵਾਲੀ ਟੈਂਕੀ 16 ਜਨਵਰੀ ਨੂੰ ਸਾਫ਼ ਕੀਤੀ ਜਾਵੇਗੀ। ਸ਼ਾਮ ਤੋਂ ਪਹਿਲਾਂ ਲੋੜੀਂਦਾ ਪਾਣੀ ਭਰ ਲਵੋ।",
+  "od-IN": "ଜାନୁଆରୀ 16 ତାରିଖରେ ପାଣି ଟାଙ୍କି ସଫା କରାଯିବ। ପୂର୍ବ ସନ୍ଧ୍ୟାରେ ଯଥେଷ୍ଟ ପାଣି ଗଚ୍ଛିତ କରନ୍ତୁ।"
+ },
+ "memo": {
+  "text": "Okay, reminder. The lift in B wing has been stuck since Monday and my grandmother cannot use the stairs. I need to write to the society secretary and ask when it will be fixed. Keep it polite but firm.",
+  "bars": [
+   0.61,
+   0.22,
+   0.49,
+   0.8,
+   0.36,
+   0.03,
+   0.69,
+   1,
+   0.65,
+   0.67,
+   0.8,
+   0.58,
+   0.37,
+   0.65,
+   0.28,
+   0.37,
+   0.63,
+   0.6,
+   0.11,
+   0.49,
+   0.61,
+   0.77,
+   0.79,
+   0.53,
+   0.77,
+   0.46,
+   0.35,
+   0.66,
+   0.32,
+   0.03,
+   0.63,
+   0.72,
+   0.65,
+   0.6,
+   0.52,
+   0.54,
+   0.53,
+   0.51,
+   0.23,
+   0.41,
+   0.48,
+   0.88,
+   0.58,
+   0.53,
+   0.59,
+   0.49,
+   0.26,
+   0.1,
+   0.11,
+   0.81,
+   0.6,
+   0.85,
+   0.43,
+   0.46,
+   0.66,
+   0.03
+  ]
+ }
+}

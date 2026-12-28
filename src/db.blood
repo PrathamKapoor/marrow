@@ -32,6 +32,7 @@ pub struct NewItem {
     pub action: Action,
     pub prism_route: Route = Route.Review,
     pub prism_confidence: Option<f64> = Option.None,
+    pub drafted_by: Option<str> = Option.None,
 }
 
 @derive(std.Eq, std.Show)
@@ -51,6 +52,8 @@ pub struct Item {
     pub created_at: i64,
     /// The translation chosen for this draft. `None` shows and writes the draft as it was made.
     pub translation: Option<Translation> = Option.None,
+    /// The model that wrote the words, as the window names it. `None` when none did, or it wasn't kept.
+    pub drafted_by: Option<str> = Option.None,
 }
 
 pub const MOVE_OP: str = "move_file"
@@ -98,6 +101,9 @@ pub shareable service Db {
     /// Shows a pending draft in a language it already has, or as it was made for `None`. False when
     /// it has no such translation yet.
     fn choose_language(id: i64, lang: Option<str>) -> bool fails { AppError };
+    /// Replaces a pending draft's words, and shows them in `translation` if there is one. Every
+    /// translation of the old words is dropped, so none can be approved in place of the new ones.
+    fn save_refinement(id: i64, title: str, body: str, drafted_by: str, translation: Option<Translation>) fails { AppError };
 }
 
 priv const SCHEMA: str = """
@@ -116,7 +122,8 @@ CREATE TABLE IF NOT EXISTS items (
   created_at INTEGER NOT NULL,
   source_path TEXT,
   decided_at INTEGER,
-  draft_lang TEXT
+  draft_lang TEXT,
+  drafted_by TEXT
 );
 CREATE TABLE IF NOT EXISTS undo_log (
   id INTEGER PRIMARY KEY,
@@ -136,8 +143,8 @@ CREATE TABLE IF NOT EXISTS translations (
 """
 
 /// Where `decided_at` stands when it is asked for after `ITEM_COLUMNS`.
-priv const DECIDED_AT: u64 = 16
-priv const ITEM_COLUMNS: str = "id, source, raw_input, doc_extract, draft_title, draft_body, action_type, action_payload, prism_route, prism_confidence, status, created_at, source_path, code, title, body"
+priv const DECIDED_AT: u64 = 17
+priv const ITEM_COLUMNS: str = "id, source, raw_input, doc_extract, draft_title, draft_body, action_type, action_payload, prism_route, prism_confidence, status, created_at, source_path, code, title, body, drafted_by"
 /// Each item with the translation it is shown in, if any.
 priv const ITEM_ROWS: str = "items LEFT JOIN translations ON item_id = id AND code = draft_lang"
 
@@ -171,6 +178,7 @@ pub layer DbLive(path: str): Db needs { std.sys.Fs, std.sys.Clock } {
     }
     fn save_translation(id: i64, t: Translation) fails { AppError } { save_translation_at(path, id, t)? }
     fn choose_language(id: i64, lang: Option<str>) -> bool fails { AppError } { choose_language_at(path, id, lang)? }
+    fn save_refinement(id: i64, title: str, body: str, drafted_by: str, translation: Option<Translation>) fails { AppError } { save_refinement_at(path, id, title, body, drafted_by, translation)? }
 }
 
 priv fn sql_error(e: bsqlite.Error) -> AppError { AppError.Sql { detail: bsqlite.error_text(e) } }
@@ -196,7 +204,7 @@ priv fn connect(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { bsql
     db.set_busy_timeout(std.time.seconds(LOCK_WAIT_SECONDS))
     let _ = db.exec(SCHEMA)?
     // Stores made before these columns existed get them on first open.
-    for column in ["source_path TEXT", "decided_at INTEGER", "draft_lang TEXT"] {
+    for column in ["source_path TEXT", "decided_at INTEGER", "draft_lang TEXT", "drafted_by TEXT"] {
         if db.query("SELECT 1 FROM sqlite_master WHERE name = 'items' AND sql LIKE '%$column%'")?.is_empty() {
             let _ = db.exec("ALTER TABLE items ADD COLUMN $column")?
         }
@@ -222,11 +230,12 @@ priv fn insert_item_at(path: str, item: NewItem) -> i64 needs { std.sys.Fs, std.
         optional_text(item.source_path),
         bsqlite.OwnedVal.text(route_text(item.prism_route)),
         match item.prism_confidence { .Some(p) => bsqlite.OwnedVal.Real(p), .None => bsqlite.OwnedVal.Null },
+        optional_text(item.drafted_by),
     ]
     try {
         let db = open_db(path)?
         defer bsqlite.Database.close(move db)
-        let _ = db.exec_params("INSERT INTO items (source, raw_input, doc_extract, draft_title, draft_body, action_type, action_payload, created_at, source_path, prism_route, prism_confidence) VALUES (?,?,?,?,?,?,?,?,?,?,?)", params)?
+        let _ = db.exec_params("INSERT INTO items (source, raw_input, doc_extract, draft_title, draft_body, action_type, action_payload, created_at, source_path, prism_route, prism_confidence, drafted_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", params)?
         db.last_insert_rowid()
     } catch { e => fail sql_error(e) }
 }
@@ -354,6 +363,25 @@ priv fn choose_language_at(path: str, id: i64, lang: Option<str>) -> bool needs 
     true
 }
 
+priv fn save_refinement_at(path: str, id: i64, title: str, body: str, drafted_by: str, translation: Option<Translation>) needs { std.sys.Fs, std.sys.Clock } fails { AppError } {
+    let lang: Option<str> = match translation { .Some(t) => .Some(t.lang.clone()), .None => .None }
+    let changed = try {
+        let db = open_db(path)?
+        defer bsqlite.Database.close(move db)
+        db.transaction_immediate { mut tx =>
+            let changed = tx.exec_params("UPDATE items SET draft_title = ?, draft_body = ?, drafted_by = ?, draft_lang = ? WHERE id = ? AND status = 'pending' AND action_type = 'save_draft'", [.text(title), .text(body), .text(drafted_by), optional_text(lang), .Int(id)])?
+            if changed > 0 {
+                let _ = tx.exec_params("DELETE FROM translations WHERE item_id = ?", [.Int(id)])?
+                if translation is .Some(t) {
+                    let _ = tx.exec_params("INSERT INTO translations (item_id, code, title, body) VALUES (?,?,?,?)", [.Int(id), .text(t.lang), .text(t.title), .text(t.body)])?
+                }
+            }
+            changed
+        }?
+    } catch { e => fail sql_error(e) }
+    if changed == 0 { refuse_transition(path, id)? }
+}
+
 priv fn begin_approval_at(path: str, id: i64, op: FileOp, done: Status) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { AppError } {
     let params = undo_params(id, op)
     let status = if done is .AutoDone { "auto_done" } else { "approved" }
@@ -426,6 +454,7 @@ priv fn decode_item(rows: bsqlite.RowSet, row: u64) -> Item fails { AppError } {
             .Some(lang) => .Some(Translation { lang: lang.clone(), title: text_cell(rows, row, 14)?, body: text_cell(rows, row, 15)? })
             .None => .None
         },
+        drafted_by: optional_text_cell(rows, row, 16)?,
     }
 }
 

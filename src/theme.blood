@@ -4,7 +4,7 @@ namespace marrow
 
 // --- Colour ---
 
-// The reds, the surfaces and TEXT are the colour values of Leech, github.com/cyriltovena/leech.
+// The surfaces, TINT and TEXT are the colour values of Leech, github.com/cyriltovena/leech.
 
 pub const CANVAS: u32 = 0x0B0809
 pub const SURFACE: u32 = 0x1A1416
@@ -17,10 +17,11 @@ pub const MUTED: u32 = 0xA59D9A
 pub const CONTROL: u32 = 0x332A2C
 pub const CONTROL_HOVER: u32 = 0x453A3C
 /// As a fill, only for Approve. Thin marks use it too: the selected row's bar and the live dot.
-pub const BLOOD: u32 = 0xD8152D
-pub const BLOOD_HOVER: u32 = 0xEC2A40
-pub const BLOOD_PRESSED: u32 = 0xB81128
-/// TEXT on BLOOD is just under the 4.5 contrast that small text needs. White is over it.
+pub const BLOOD: u32 = 0xD9383A
+/// Darker, not lighter: white on anything lighter than BLOOD falls under 4.5 contrast.
+pub const BLOOD_HOVER: u32 = 0xC92F32
+pub const BLOOD_PRESSED: u32 = 0xB02629
+/// TEXT on BLOOD is under the 4.5 contrast that small text needs. White is over it.
 pub const ON_BLOOD: u32 = 0xFFFFFF
 pub const TINT: u32 = 0x28030B
 pub const CARET: u32 = 0xFF988A
@@ -57,14 +58,22 @@ pub const BADGE_PAD_Y: f32 = 3.0
 /// The window draws under its title bar, so content starts below the close button.
 pub const TITLE_BAR_H: f32 = 28.0
 pub const STATUS_H: f32 = 32.0
-pub const PIPELINE_H: f32 = 20.0
+/// The unfolded text of the file, which scrolls on its own above the draft.
+pub const SOURCE_H: f32 = 144.0
+/// The most of the window it can take, so a short window still shows the draft.
+pub const SOURCE_SHARE: f32 = 0.15
 /// Small text buttons: the toggles, the languages and Undo.
 pub const CHIP_H: f32 = 20.0
 pub const CHIP_PAD_Y: f32 = 3.0
 pub const LANGUAGE_W: f32 = 30.0
 /// Room for "Stopping…", so the button keeps its size.
 pub const LISTEN_W: f32 = 64.0
-pub const PATH_FIELD_W: f32 = 240.0
+/// Room for "Model: DeepSeek", so switching doesn't shift the chip beside it.
+pub const MODEL_W: f32 = 108.0
+/// The button beside a one-line field.
+pub const GO_W: f32 = 72.0
+/// Room for "Show source", so unfolding doesn't shift the line beside it.
+pub const SOURCE_W: f32 = 88.0
 pub const RAIL_SHARE: f32 = 0.32
 pub const RAIL_MIN_W: f32 = 240.0
 pub const RAIL_MAX_W: f32 = 380.0
@@ -76,7 +85,7 @@ pub const EMPTY_MAX_W: f32 = 340.0
 pub const WINDOW_W: f32 = 1080.0
 pub const WINDOW_H: f32 = 720.0
 pub const WINDOW_MIN_W: f32 = 780.0
-pub const WINDOW_MIN_H: f32 = 480.0
+pub const WINDOW_MIN_H: f32 = 560.0
 
 // --- Type ---
 

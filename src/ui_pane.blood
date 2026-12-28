@@ -1,35 +1,40 @@
-/// The right pane: one draft, with its header and the approval dock always on screen.
+/// The right pane: one draft, with its header, the Refine field and the approval bar always on screen.
+/// With no draft open it is where a new task starts.
 namespace marrow
 
-priv fn draw_pane(s: State, mut v: ui.View<Msg>) {
+priv fn draw_pane(s: State, w: f32, mut v: ui.View<Msg>) {
+    let room = std.num.min<f32>(COLUMN_MAX_W, w - 2.0 * S6)
     v.col("pane", ui.Box { h: .Fill }) { mut v =>
         if s.selected is .Some(id) && card_index(s, id) is .Some(at) {
-            draw_header(s, s.cards[at], mut v)
+            let card = s.cards[at].clone()
+            draw_header(s, card, room, mut v)
             rule(mut v, "header_rule")
             // Keyed by item, so each draft opens at its top and keeps its own place.
-            v.scroll("draft${id}", ui.Box { h: .Fill }) { mut v =>
-                v.col("page", ui.Box { gap: S5, max_w: COLUMN_MAX_W + 2.0 * S6, pad: ui.Insets { left: S6, top: S5, right: S6, bottom: 2.0 * S5, specified: true } }) { mut v =>
-                    draw_lines(s.cards[at].lines, mut v)
-                    draw_source(s.cards[at], mut v)
+            v.scroll("draft$id", ui.Box { h: .Fill }) { mut v =>
+                v.col("page", ui.Box { gap: S2, max_w: COLUMN_MAX_W + 2.0 * S6, pad: ui.Insets.xy(S6, S5) }) { mut v =>
+                    // Dimmed while the words are being replaced.
+                    for i in 0..card.lines.len() { draw_line(card.lines[i], i, if s.is_refining(id) { MUTED } else { TEXT }, mut v) }
                 }
             }
-            draw_dock(s.cards[at], mut v)
-        } else { draw_empty(s, mut v) }
+            rule(mut v, "dock_rule")
+            // A move's paths can't be changed by asking, so it has nothing to type into.
+            if !card.lang.is_empty() { draw_refine(s, id, mut v) }
+            draw_dock(card, s.is_refining(id), mut v)
+            return
+        }
+        draw_empty(s, mut v)
+        rule(mut v, "dock_rule")
+        draw_new_task(s, room, mut v)
     }
 }
 
-priv fn draw_header(s: State, card: Card, mut v: ui.View<Msg>) {
+priv fn draw_header(s: State, card: Card, room: f32, mut v: ui.View<Msg>) {
     let title = text_style(mut v, title_face(), TEXT)
     let muted = text_style(mut v, small(), MUTED)
-    let outline = v.style(ui.Style { border: ink(HAIRLINE), border_w: BORDER, radius: RADIUS_BADGE })
-    let when = age(card.created_at, s.now)
-    v.col("header", ui.Box { gap: S2, pad: ui.Insets.xy(S6, S4) }) { mut v =>
+    v.col("header", ui.Box { gap: S2, pad: ui.Insets.xy(S6, S3) }) { mut v =>
         v.text_box("title", clipped(card.title, MAX_TITLE), .Fill, .Hug, title)
-        v.row("meta", ui.Box { gap: S2, align: .Center }) { mut v =>
-            source_badge(mut v, card)
-            v.text_box("source", if card.file_name.is_empty() { when } else { "${elided_name(card.file_name)}  ·  $when" }, .Fill, .Hug, muted)
-            v.row("sandbox", ui.Box { w: .Hug, style: outline, pad: ui.Insets.xy(S2, BADGE_PAD_Y) }) { mut v => v.text("word", "Drafter: read-only", muted) }
-        }
+        v.text("trace", fit(mut v, card.trace, room, small(), FILE_END), muted)
+        draw_source(s.source_open, card, room, mut v)
         if !card.lang.is_empty() { draw_languages(s, card, mut v) }
     }
 }
@@ -65,81 +70,142 @@ priv fn elided_name(name: str) -> str {
     elided(name, count, MAX_NAME, FILE_END)
 }
 
-priv fn draw_lines(lines: Vec<Line>, mut v: ui.View<Msg>) {
-    v.col("draft", ui.Box { gap: S2 }) { mut v =>
-        for i in 0..lines.len() { draw_line(lines[i], i, mut v) }
-    }
-}
-
-priv fn draw_line(line: Line, ix: u64, mut v: ui.View<Msg>) {
-    let font = match line.kind {
-        .Heading => strong()
-        .Code => path_face()
-        _ => body()
-    }
-    let style = text_style(mut v, font, TEXT)
-    let marker = text_style(mut v, body(), MUTED)
-    let above = if line.kind is .Heading && ix > 0 { S3 } else { 0.0 }
-    v.row_ix(ix, ui.Box { gap: S2, pad: ui.Insets { left: 0.0, top: above, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
-        if line.kind is .Bullet { v.text_box("marker", line.marker, .Fixed { pt: S5 }, .Hug, marker) }
-        v.text_box("text", line.text, .Fill, .Hug, style)
-    }
-}
-
-/// A long scan would bury the end of the pane. The draft was made from all of it.
+/// A long scan would slow the window down. The draft was made from all of it.
 priv const MAX_EXTRACT_LINES: u64 = 200
+/// Enough of the first line to fill the row at any width.
+priv const PREVIEW_CHARS: u64 = 160
 
-/// What the draft was made from, set apart so it can't be taken for the draft.
-priv fn draw_source(card: Card, mut v: ui.View<Msg>) {
-    let label = text_style(mut v, badge_face(), MUTED)
+/// What the draft was made from, folded to one line. Unfolded it scrolls above the draft, not inside it,
+/// so it can't be taken for part of it.
+priv fn draw_source(open: bool, card: Card, room: f32, mut v: ui.View<Msg>) {
     let muted = text_style(mut v, small(), MUTED)
     let path = text_style(mut v, path_face(), MUTED)
-    v.col("source", ui.Box { gap: S2 }) { mut v =>
-        rule(mut v, "rule")
-        v.spacer("gap", .Fill, .Fixed { pt: S1 })
-        v.text("asked", if card.from_pulse { "What Pulse found" } else { "You asked" }, label)
-        v.text_box("request", card.request, .Fill, .Hug, muted)
-        if !card.from_file { return }
-        v.spacer("file_gap", .Fill, .Fixed { pt: S2 })
-        v.text("from", "Read from the file, not part of the draft", label)
-        if !card.file_path.is_empty() { v.text_box("path", card.file_path, .Fill, .Hug, path) }
-        for i in 0..std.num.min<u64>(card.extract.len(), MAX_EXTRACT_LINES) {
-            v.col_ix(i, ui.Box {}) { mut v => v.text_box("text", card.extract[i].text, .Fill, .Hug, muted) }
+    v.row("fold", ui.Box { gap: S2, align: .Center }) { mut v =>
+        v.button_box("source_button", if open { "Hide source" } else { "Show source" }, .Fixed { pt: SOURCE_W }, .Fixed { pt: CHIP_H }, chip_style(mut v, true), .ToggleSource)
+        let first = if card.file_name.is_empty() { card.request.clone() } else if card.extract.is_empty() { elided_name(card.file_name) } else { "${elided_name(card.file_name)}  ·  ${card.extract[0].text}" }
+        v.text("preview", fit(mut v, clipped(first, PREVIEW_CHARS), room - SOURCE_W - S2, small(), 0), muted)
+    }
+    if !open { return }
+    v.scroll("source_text", ui.Box { h: .Fixed { pt: std.num.min<f32>(SOURCE_H, v.height() * SOURCE_SHARE) }, style: v.style(ui.Style { bg: ink(SURFACE), radius: RADIUS_CONTROL }) }) { mut v =>
+        v.col("lines", ui.Box { gap: S1, pad: ui.Insets.all(S3) }) { mut v =>
+            v.text("asked", if card.from_pulse { "What Pulse found" } else { "You asked" }, text_style(mut v, badge_face(), MUTED))
+            v.text_box("request", card.request, .Fill, .Hug, muted)
+            if !card.from_file { return }
+            v.spacer("gap", .Fill, .Fixed { pt: S1 })
+            v.text("from", "Read from the file", text_style(mut v, badge_face(), MUTED))
+            if !card.file_path.is_empty() { v.text_box("path", card.file_path, .Fill, .Hug, path) }
+            for i in 0..std.num.min<u64>(card.extract.len(), MAX_EXTRACT_LINES) {
+                v.col_ix(i, ui.Box {}) { mut v => v.text_box("text", card.extract[i].text, .Fill, .Hug, muted) }
+            }
+            if card.extract.len() > MAX_EXTRACT_LINES { v.text("more", "${card.extract.len() - MAX_EXTRACT_LINES} more lines in the file", muted) }
         }
-        if card.extract.len() > MAX_EXTRACT_LINES { v.text("more", "${card.extract.len() - MAX_EXTRACT_LINES} more lines in the file", label) }
+    }
+}
+
+// --- The one-line fields ---
+
+priv fn line_box() -> ui.Box { ui.Box { gap: S2, max_w: COLUMN_MAX_W + 2.0 * S6, pad: ui.Insets { left: S6, top: S3, right: S6, bottom: S3, specified: true } } }
+
+priv fn line_button(mut v: ui.View<Msg>, label: str, ready: bool, move msg: Msg) {
+    // Brighter once it can be used, but never red: that is for Approve.
+    let style = v.style(ui.Style {
+        bg: ink(if ready { CONTROL } else { SURFACE })
+        hover_bg: ink(if ready { CONTROL_HOVER } else { SURFACE })
+        pressed_bg: ink(if ready { LIFTED } else { SURFACE })
+        color: ink(if ready { TEXT } else { MUTED })
+        radius: RADIUS_CONTROL
+        pad: ui.Insets.xy(S3, CONTROL_PAD_Y)
+        font: strong()
+        text_align: .Some(.Center)
+    })
+    v.button_box("go", label, .Fixed { pt: GO_W }, .Fixed { pt: CONTROL_H }, style, msg)
+}
+
+/// Return updates. So does ⌘Return while words are waiting: there it must not approve the draft.
+priv fn draw_refine(s: State, id: i64, mut v: ui.View<Msg>) {
+    let text = typed_ask(s, id)
+    let style = field_style(mut v, text)
+    v.col("ask", line_box()) { mut v =>
+        v.row("line", ui.Box { gap: S2, align: .Center }) { mut v =>
+            v.field("refine$id", "Refine draft…", text, ui.FieldSpec { h: .Fixed { pt: CONTROL_H }, style }, { move text => Msg.TypedAsk { id, text: move text } })
+            v.on_key(.Enter, ui.Mods {}, .Refine { id })
+            if !text.trim().is_empty() { v.on_key(.Enter, ui.Mods { cmd: true }, .Refine { id }) }
+            line_button(mut v, "Update", s.can_refine(id), .Refine { id })
+        }
+    }
+}
+
+priv fn draw_new_task(s: State, room: f32, mut v: ui.View<Msg>) {
+    let style = field_style(mut v, s.prompt)
+    v.col("ask", line_box()) { mut v =>
+        if !s.file.is_empty() {
+            let name = text_style(mut v, path_face(), TEXT)
+            v.row("file", ui.Box { gap: S2, align: .Center }) { mut v =>
+                v.text("name", fit(mut v, last_part(s.file), room - GO_W - S2, path_face(), FILE_END), name)
+                v.button_box("remove", "Remove", .Fixed { pt: GO_W }, .Fixed { pt: CHIP_H }, chip_style(mut v, false), .Detach)
+            }
+        }
+        v.row("line", ui.Box { gap: S2, align: .Center }) { mut v =>
+            v.field("prompt", "Tell Marrow what to draft…", s.prompt, ui.FieldSpec { h: .Fixed { pt: CONTROL_H }, style }, { move text => Msg.TypedPrompt(move text) })
+            v.on_key(.Enter, ui.Mods {}, .Submit)
+            v.on_key(.Enter, ui.Mods { cmd: true }, .Submit)
+            line_button(mut v, "Draft", s.can_capture(), .Submit)
+        }
     }
 }
 
 /// Says what approving does before it can be pressed. Approve is the only solid red button in the window.
-priv fn draw_dock(card: Card, mut v: ui.View<Msg>) {
+priv fn draw_dock(card: Card, waiting: bool, mut v: ui.View<Msg>) {
     let face = v.style(ui.Style { bg: ink(SURFACE) })
-    let what = text_style(mut v, strong(), TEXT)
-    let target = text_style(mut v, path_face(), MUTED)
-    let skip = button_style(mut v, BUTTON_PAD_Y, SURFACE, LIFTED, LIFTED, MUTED)
-    let approve = button_style(mut v, BUTTON_PAD_Y, BLOOD, BLOOD_HOVER, BLOOD_PRESSED, ON_BLOOD)
+    let what = text_style(mut v, small(), MUTED)
+    let target = text_style(mut v, path_face(), TEXT)
+    let dismiss = button_style(mut v, BUTTON_PAD_Y, SURFACE, if waiting { SURFACE } else { LIFTED }, LIFTED, MUTED)
+    let approve = if waiting { button_style(mut v, BUTTON_PAD_Y, CONTROL, CONTROL, CONTROL, MUTED) } else { button_style(mut v, BUTTON_PAD_Y, BLOOD, BLOOD_HOVER, BLOOD_PRESSED, ON_BLOOD) }
     let tall = ui.Sizing.Fixed { pt: BUTTON_H }
-    rule(mut v, "dock_rule")
-    v.row("dock", ui.Box { style: face, gap: S2, align: .Center, pad: ui.Insets { left: S6, top: S3, right: S4, bottom: S3, specified: true } }) { mut v =>
+    v.row("dock", ui.Box { style: face, gap: S2, align: .Center, pad: ui.Insets { left: S6, top: S3, right: S6, bottom: S3, specified: true } }) { mut v =>
         v.col("effect", ui.Box { gap: S1 }) { mut v =>
-            v.text_box("action", "Action: ${card.action}", .Fill, .Hug, what)
+            v.text_box("action", if waiting { "Updating the draft…" } else { card.action }, .Fill, .Hug, what)
             v.text_box("target", card.target, .Fill, .Hug, target)
         }
-        v.button_box("skip", "Skip  ⌘D", .Hug, tall, skip, .Skip { id: card.id })
-        v.button_box("approve", "Approve  ⌘↵", .Hug, tall, approve, .Approve { id: card.id })
+        v.button_box("dismiss", "Dismiss", .Hug, tall, dismiss, .Skip { id: card.id })
+        v.button_box("approve", "Approve ⌘↵", .Hug, tall, approve, .Approve { id: card.id })
     }
 }
 
 priv fn draw_empty(s: State, mut v: ui.View<Msg>) {
     let title = text_style(mut v, title_face(), TEXT)
     let muted = text_style(mut v, body(), MUTED)
-    let head = if !s.loaded { "The queue couldn't be read" } else if s.cards.is_empty() { "Queue clear" } else { "Nothing selected" }
-    let words = if !s.loaded { "The line at the bottom says why." }
-        else if s.cards.is_empty() { "Type what you're putting off in the bar above. To work from a PDF, a photo or a voice memo, paste its path beside it." }
-        else { "Pick a draft on the left, or press ⌘↓. No draft is written until you approve it." }
+    if s.job is .Some(job) {
+        // Where the draft will open, so it says what it is waiting for.
+        v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(S5) }) { mut v =>
+            v.col("words", ui.Box { max_w: EMPTY_MAX_W, gap: S2 }) { mut v =>
+                v.text_box("title", stage_line(s, job), .Fill, .Hug, title)
+                v.text_box("body", clipped(job.prompt, MAX_TITLE), .Fill, .Hug, muted)
+            }
+        }
+        return
+    }
+    let head = if s.loaded { "What are you putting off?" } else { "The queue couldn't be read" }
+    let words = if s.loaded { "Say it below and Marrow drafts it. Attach… adds a PDF, a photo or a voice memo. Nothing is written until you approve it." } else { "The line at the bottom says why." }
     v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(S5) }) { mut v =>
         v.col("words", ui.Box { max_w: EMPTY_MAX_W, gap: S2 }) { mut v =>
             v.text_box("title", head, .Fill, .Hug, title)
             v.text_box("body", words, .Fill, .Hug, muted)
         }
+    }
+}
+
+priv fn draw_line(line: Line, ix: u64, color: u32, mut v: ui.View<Msg>) {
+    let font = match line.kind {
+        .Heading => strong()
+        .Code => path_face()
+        _ => body()
+    }
+    let style = text_style(mut v, font, color)
+    let marker = text_style(mut v, body(), MUTED)
+    let above = if line.kind is .Heading && ix > 0 { S3 } else { 0.0 }
+    v.row_ix(ix, ui.Box { gap: S2, pad: ui.Insets { left: 0.0, top: above, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+        if line.kind is .Bullet { v.text_box("marker", line.marker, .Fixed { pt: S5 }, .Hug, marker) }
+        v.text_box("text", line.text, .Fill, .Hug, style)
     }
 }

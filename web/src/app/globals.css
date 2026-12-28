@@ -1,0 +1,136 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #0c0a0a;
+  --color-surface: #110e0e;
+  --color-lifted: #161212;
+  --color-control: #292323;
+  --color-control-hover: #3a3333;
+  --color-line: #2b2525;
+  --color-dash: #453c3c;
+  --color-bone: #f2ecea;
+  --color-muted: #a59d9a;
+  /* The hero's light, the active mark, a refused line and Approve. */
+  --color-blood: #d9383a;
+  --color-blood-hover: #c93133;
+  --color-sage: #7fa487;
+  --color-amber: #f2a65a;
+
+  /* Anek is drawn for Latin and all ten Indian languages, so a translated draft keeps its look. */
+  --font-sans: var(--f-latin), var(--f-hi), var(--f-bn), var(--f-gu), var(--f-pa), var(--f-kn), var(--f-ml), var(--f-od), var(--f-ta), var(--f-te), system-ui, sans-serif;
+  --font-display: var(--font-sans);
+  --font-display--font-variation-settings: "wdth" 84;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --radius-control: 6px;
+  --radius-badge: 4px;
+  --radius-panel: 12px;
+
+  --text-small: 13px;
+  --text-small--line-height: 20px;
+  --text-body: 16px;
+  --text-body--line-height: 24px;
+  --text-title: 20px;
+  --text-title--line-height: 28px;
+  --text-heading: 28px;
+  --text-heading--line-height: 36px;
+
+  --text-display: clamp(40px, 5vw, 72px);
+  --text-display--line-height: 1;
+  --text-display--letter-spacing: -0.02em;
+  --text-hero: clamp(60px, 8.4vw, 136px);
+  --text-hero--line-height: 0.88;
+  --text-hero--letter-spacing: -0.03em;
+
+  --ease-out-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+  html { color-scheme: dark; scroll-behavior: smooth; }
+  body { background: var(--color-canvas); color: var(--color-bone); font-family: var(--font-sans); font-size: 16px; line-height: 24px; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; }
+  :focus-visible { outline: 2px solid var(--color-bone); outline-offset: 2px; }
+  ::selection { background: var(--color-bone); color: var(--color-canvas); }
+}
+
+/* The six properties Hairline draws with. */
+.figure {
+  --hairline-plate: #0c0a0a;
+  --hairline-hi: #f2ecea;
+  --hairline-edge: #a59d9a;
+  --hairline-mid: #5c5250;
+  --hairline-lo: #2b2525;
+}
+
+.hero-shade {
+  background:
+    linear-gradient(to top, var(--color-canvas), transparent 36%),
+    linear-gradient(to right, rgb(12 10 10 / 0.82), rgb(12 10 10 / 0.5) 45%, transparent 75%);
+}
+.fade-end { mask-image: linear-gradient(to bottom, #000 70%, transparent); }
+
+/* A card whose border is lit from where the pointer is, after the spotlight cards on 21st.dev and Hover.dev. */
+.spot { box-shadow: inset 0 0 0 1px var(--color-line); }
+.spot::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  background: radial-gradient(360px circle at var(--x, -400px) var(--y, -400px), var(--color-bone), transparent 70%);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0;
+  transition: opacity 300ms ease;
+  pointer-events: none;
+}
+.group\/grid:hover .spot::before { opacity: 0.7; }
+
+/* Motion below is adapted from transitions.dev: press, tabs sliding, list row enter, page slide, accordion,
+   success check, spinner, file dropzone and shimmer text. */
+.t-press { transition: scale 150ms var(--ease-out-smooth), background-color 200ms ease, color 200ms ease, border-color 200ms ease; }
+.t-press:active:not(:disabled) { scale: 0.97; transition-duration: 80ms, 120ms, 120ms, 120ms; }
+
+.t-tabs-pill { transition: transform 250ms var(--ease-out-smooth); }
+
+.t-row { display: grid; grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows 250ms var(--ease-out-smooth), opacity 250ms var(--ease-out-smooth); }
+.t-row > * { min-height: 0; overflow: hidden; }
+@starting-style { .t-row { grid-template-rows: 0fr; opacity: 0; } }
+
+.t-page { transition: opacity 250ms var(--ease-out-smooth), translate 250ms var(--ease-out-smooth); }
+@starting-style { .t-page { opacity: 0; translate: 0 8px; } }
+
+.t-fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 250ms var(--ease-out-smooth); }
+.t-fold[data-open="true"] { grid-template-rows: 1fr; }
+.t-fold > * { min-height: 0; overflow: hidden; }
+.t-turn { transition: rotate 250ms var(--ease-out-smooth); }
+.t-nudge { transition: translate 250ms var(--ease-out-smooth), color 200ms ease; }
+.t-nudge:hover:not(:disabled) { translate: 4px 0; }
+.t-bar { transition: transform 400ms var(--ease-out-smooth); }
+
+.t-check path { stroke-dasharray: 16; transition: stroke-dashoffset 350ms var(--ease-out-smooth); }
+@starting-style { .t-check path { stroke-dashoffset: 16; } }
+
+.t-spin { animation: spin 800ms linear infinite; }
+@keyframes spin { to { rotate: 360deg; } }
+
+.t-drop { opacity: 0; transition: opacity 150ms ease; }
+.t-drop[data-over="true"] { opacity: 1; }
+.t-drop-icon { transition: translate 150ms var(--ease-out-smooth); }
+[data-over="true"] .t-drop-icon { translate: 0 -3px; }
+
+.t-shimmer {
+  background: linear-gradient(90deg, var(--color-muted) 40%, var(--color-bone) 50%, var(--color-muted) 60%) 0 0 / 300% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 2s linear infinite;
+}
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .t-press, .t-tabs-pill, .t-row, .t-page, .t-fold, .t-turn, .t-nudge, .t-bar, .t-check path, .t-drop, .t-drop-icon { transition: none; }
+  .t-press:active:not(:disabled) { scale: none; }
+  .t-spin { animation-duration: 3s; }
+  .t-shimmer { animation: none; background: none; color: var(--color-bone); }
+}

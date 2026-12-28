@@ -4,7 +4,7 @@ namespace marrow
 priv const LONG_PATH: str = "/Users/me/Documents/Neelgiri Heights Residents Association/2026-27/Circulars and notices/Signed copies/NHRA_Circular_Lift_Replacement_AGBM_and_Quarterly_Charges_FINAL_v12_signed_scan(2).pdf"
 
 priv fn settings(has_key: bool) -> Settings {
-    Settings { home: HOME.clone(), data_dir: "/data", working_dir: "/work", has_key }
+    Settings { home: HOME.clone(), data_dir: "/data", has_key }
 }
 
 priv fn item(id: i64, title: str, body: str, file: Option<str>, action: Action) -> Item {
@@ -22,7 +22,8 @@ priv fn stops_after(mut s: State, move msg: Msg) -> bool needs { FsWrite, Db, st
     let jobs = std.sync.Channel.new<Work>(1)
     let events = std.sync.Channel.new<JobEvent>(1)
     let cmds = ui.Cmds.new<Msg>()
-    update(mut s, move msg, mut cmds, jobs, events, stops)
+    // Its file picker is one the person always cancels.
+    provide { ui.desktop.Host.Memory } { update(mut s, move msg, mut cmds, jobs, events, stops) }
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move events)
     stops.try_recv() is .Ok(_)
@@ -58,7 +59,7 @@ test "approve acts on one card, then stays off until unlocked" {
             assert s.entries.len() == 2
             for entry in s.entries {
                 if entry.id == 2 { assert entry.wrote && entry.verb == "Wrote" && entry.target == "→ drafts/2-two.md" }
-                else { assert !entry.wrote && entry.verb == "Skipped" && entry.target == "→ drafts/1-one.md" }
+                else { assert !entry.wrote && entry.verb == "Dismissed" && entry.target == "→ drafts/1-one.md" }
             }
             send(mut s, .ShowRail(.Activity))
             send(mut s, .Step { down: true })
@@ -87,11 +88,11 @@ test "a finished capture leaves the selection alone, and a failed one gives the 
             let s = open_state(settings(true))
             send(mut s, .Select { id: 1 })
             send(mut s, .TypedPrompt("remind me"))
-            send(mut s, .TypedFile("'a b.pdf'"))
+            s.file = "/Users/me/a b.pdf"
             send(mut s, .Submit)
             assert s.is_busy() && s.stage is .Reading && s.reading == "Reading PDF" && s.prompt.is_empty() && s.file.is_empty()
             apply_event(mut s, .Failed { problem: error_line(AppError.Unauthorized { status: 401 }) })
-            assert !s.is_busy() && s.prompt == "remind me" && s.file == "'a b.pdf'" && !s.file_open
+            assert !s.is_busy() && s.prompt == "remind me" && s.file == "/Users/me/a b.pdf"
             assert s.problem == .Some("Unauthorized (401). Check SARVAM_API_KEY.")
 
             send(mut s, .Submit)
@@ -99,7 +100,18 @@ test "a finished capture leaves the selection alone, and a failed one gives the 
             send(mut s, .TypedPrompt("next thing"))
             let id = queue("new", .SaveDraft)?
             apply_event(mut s, .Queued { id })
-            assert s.stage is .Ready && s.cards.len() == 2 && s.selected == .Some(1) && s.prompt == "next thing"
+            assert s.stage is .Idle && s.cards.len() == 2 && s.selected == .Some(1) && s.prompt == "next thing" && s.notice == .Some("New draft: new")
+
+            // Watched from an empty pane it opens by itself, unless something is being typed there.
+            for typing in ["", "another"] {
+                send(mut s, .New)
+                send(mut s, .TypedPrompt("remind me"))
+                send(mut s, .Submit)
+                send(mut s, .TypedPrompt(typing.clone()))
+                let id = queue("newer", .SaveDraft)?
+                apply_event(mut s, .Queued { id })
+                assert s.selected == (if typing.is_empty() { Option.Some(id) } else { .None })
+            }
         }
     }
 }
@@ -163,10 +175,7 @@ test "the worker reads, drafts and queues, and outlives a failed job" {
     }
 }
 
-test "paths, targets and ages read the way a person writes them" {
-    assert file_path("  ", "/work") is .None && file_path("''", "/work") is .None
-    assert file_path(" '/a b/c.pdf' ", "/work") == .Some("/a b/c.pdf")
-    assert file_path("~/c.pdf", "/work") == .Some("~/c.pdf") && file_path("c.pdf", "/work") == .Some("/work/c.pdf")
+test "targets and ages read the way a person writes them" {
     assert card_of(item(12, "Circular", "x", .None, .SaveDraft), HOME).target == "→ drafts/12-circular.md"
     assert card_of(item(1, "t", "x", .None, .MoveFile { src: "/Users/me/a.pdf", dst: "/Users/me/Bills/b.pdf" }), HOME).target == "~/a.pdf → ~/Bills/b.pdf"
     let moved = FileOp { op_type: "move_file", src_path: "/Users/me/a.pdf", dst_path: "/Users/me/Bills/b.pdf" }
@@ -284,7 +293,7 @@ test "a recording is transcribed in the status line and marked VOICE in the queu
         provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data") } {
             let s = open_state(settings(true))
             send(mut s, .TypedPrompt("remind me"))
-            send(mut s, .TypedFile("~/New Recording 4.m4a"))
+            s.file = "/Users/me/New Recording 4.m4a"
             send(mut s, .Submit)
             assert s.is_busy() && s.reading == "Transcribing"
         }
@@ -313,6 +322,9 @@ priv fn worst_state() -> State {
         entry_of(Activity { item: item(4, "Jo", "x", .None, .SaveDraft), op: .None, decided_at: .None }, s.settings),
     ]
     s.selected = .Some(3)
+    s.source_open = true
+    s.asks = [(3, "${s.prompt}, ${s.prompt}")]
+    s.job = .Some(Job { prompt: s.prompt.clone(), file: .Some(LONG_PATH), fast: true })
     s.pulse_on = true
     s.fast = true
     s.settings.pulse_dir = LONG_PATH
@@ -336,11 +348,13 @@ priv fn layout_problem(s: State, w: f32, h: f32) -> str {
 test "nothing overflows or overlaps at any window size, with the worst data or none" {
     let audit = worst_state()
     audit.rail = .Activity
-    audit.file_open = true
     audit.selected = .Some(2)
     for size in [(WINDOW_MIN_W, WINDOW_MIN_H), (WINDOW_W, WINDOW_H), (1800.0, 1100.0)] {
         assert layout_problem(worst_state(), size.0, size.1) == ""
         assert layout_problem(State { translating: .Some((3, "ml-IN")), speaking: .None, ..worst_state() }, size.0, size.1) == ""
+        assert layout_problem(State { refining: .Some((3, "x")), ..worst_state() }, size.0, size.1) == ""
+        assert layout_problem(State { selected: .None, ..worst_state() }, size.0, size.1) == ""
+        assert layout_problem(State { selected: .None, stage: .Reading, ..worst_state() }, size.0, size.1) == ""
         assert layout_problem(audit, size.0, size.1) == ""
         assert layout_problem(State { settings: settings(true), loaded: true }, size.0, size.1) == ""
         assert layout_problem(State { settings: settings(true), problem: .Some("The queue can't be read") }, size.0, size.1) == ""
@@ -356,8 +370,9 @@ priv fn crowded_state() -> State {
     s
 }
 
-test "the rail and the draft scroll on their own, and the header and dock never move" {
+test "the rail and the draft scroll on their own, and the header, Refine field and approval bar never move" {
     let s = crowded_state()
+    s.source_open = false
     let scene = ui.Scene.open<Msg>(256, WINDOW_W, WINDOW_H)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
@@ -366,6 +381,9 @@ test "the rail and the draft scroll on their own, and the header and dock never 
     let page = pane.child("draft3")
     let .Some(header) = scene.rect_of(pane.child("header")) else { assert false; return }
     let .Some(dock) = scene.rect_of(pane.child("dock")) else { assert false; return }
+    let .Some(field) = scene.rect_of(pane.child("ask")) else { assert false; return }
+    // The approval bar is right under the Refine field.
+    assert field.y + field.h == dock.y
     let .Some(strip) = scene.rect_of(root().child("status")) else { assert false; return }
     assert dock.y + dock.h <= strip.y && strip.y + strip.h <= WINDOW_H + 0.5
 
@@ -380,24 +398,14 @@ test "the rail and the draft scroll on their own, and the header and dock never 
         let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
     }
     assert scene.scroll_of(page) > 1000.0 && scene.scroll_of(queue) == rail_at
-    assert scene.rect_of(pane.child("header")) == .Some(header) && scene.rect_of(pane.child("dock")) == .Some(dock)
+    assert scene.rect_of(pane.child("header")) == .Some(header) && scene.rect_of(pane.child("dock")) == .Some(dock) && scene.rect_of(pane.child("ask")) == .Some(field)
     let .Some(end) = scene.rect_of(page.child("page")) else { assert false; return }
-    assert end.y + end.h <= dock.y + 0.5
+    assert end.y + end.h <= field.y + 0.5
 }
 
 /// Writes the message in `notice`: a callback here can change nothing but the state.
 priv fn note(mut s: State, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     s.notice = .Some("${s.notice ?? ""}${std.text.show(m)};")
-    move c
-}
-
-/// What `update` does with the two messages about the path, for tests that have no store.
-priv fn path_only(mut s: State, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    match m {
-        .EditFile => { s.file_open = true; c.focus(file_field()) }
-        .FileFocus { on } => s.file_open = on
-        _ => {}
-    }
     move c
 }
 
@@ -419,7 +427,7 @@ test "a click selects the row under the pointer, before and after scrolling" {
         let tried: u64 = 0
         for card in s.cards.clone() {
             let .Some(row) = scene.rect_of(queue.child("row").index(card.id.to_u64())) else { continue }
-            if row.y < 170.0 || row.y + row.h > WINDOW_H - 40.0 { continue }
+            if row.y < 170.0 || row.y + row.h > WINDOW_H - 80.0 { continue }
             tried += 1
             s.notice = .None
             scene.input_with(mut s, .Activate { id: queue.child("row").index(card.id.to_u64()) }, draw, note)
@@ -443,7 +451,7 @@ test "a row scrolled under the tabs can't be clicked through them" {
     for _ in 0..40 {
         scene.input_with(mut s, .Wheel { x: 100.0, y: 400.0, dy: 25.0 }, draw, |mut _s: State, move _m: Msg, move c: ui.Cmds<Msg>| { move c })
         let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-        for y in [tabs.y + tabs.h * 0.5, WINDOW_H - 10.0] {
+        for y in [tabs.y + tabs.h * 0.5, WINDOW_H - 50.0, WINDOW_H - 10.0] {
             assert !click(mut scene, mut s, 60.0, y).contains("Select")
         }
     }
@@ -451,31 +459,140 @@ test "a row scrolled under the tabs can't be clicked through them" {
     assert click(mut scene, mut s, 60.0, 400.0).contains("Select")
 }
 
-test "a pasted path shows its file name until it is edited, and the whole path is what is kept" {
-    let s = worst_state()
+// --- Attaching and refining ---
+
+test "Attach starts a new task with the file Finder gave, and cancelling changes nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data"), ui.desktop.Host.Memory } {
+            let id = queue("one", .SaveDraft)?
+            let s = open_state(settings(true))
+            send(mut s, .Select { id })
+            let cmds = ui.Cmds.new<Msg>()
+            attach(mut s, mut cmds)
+            assert s.file.is_empty() && s.selected == .Some(id) && s.problem is .None
+            ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([LONG_PATH.clone()]))
+            attach(mut s, mut cmds)
+            assert s.file == LONG_PATH && s.selected is .None && cmds.len() == 1
+            assert !ui.desktop.MemoryDesktopCtrl.open_calls()[1].can_choose_directories
+            // A file alone is not a task.
+            assert !s.can_capture()
+            send(mut s, .Detach)
+            assert s.file.is_empty()
+        }
+    }
+}
+
+test "a refinement holds the draft until its new words land, and Approve writes those" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data") } {
+            let id = queue("Letter", .SaveDraft)?
+            let other = queue("Other", .SaveDraft)?
+            let s = open_state(settings(true))
+            send(mut s, .Select { id })
+            send(mut s, .Refine { id })
+            assert s.refining is .None
+            send(mut s, .TypedAsk { id, text: " shorten this " })
+            // What is typed stays with its own draft.
+            send(mut s, .Select { id: other })
+            assert !s.can_refine(other) && typed_ask(s, id) == " shorten this "
+            send(mut s, .Select { id })
+            send(mut s, .Refine { id })
+            assert s.refining == .Some((id, "shorten this")) && typed_ask(s, id).is_empty()
+
+            // The old words can't be decided, translated or read aloud while they are being replaced.
+            for early in [Msg.Approve { id }, Msg.Skip { id }, Msg.Translate { id, lang: "hi-IN" }, Msg.Listen { id }] { send(mut s, early.clone()) }
+            assert Db.get_item(id)?.status == Status.Pending && s.translating is .None && s.speaking is .None && !s.locked
+
+            for round in ["Short.", "Short, please."] {
+                provide { Refines("Done: $round", "Letter", round, []) } { apply_event(mut s, .Refined { id, result: refine_quietly(id, "shorten this") }) }
+                assert s.refining is .None && s.selected == .Some(id) && s.problem is .None && s.notice == .Some("Done: $round")
+                let .Some(at) = card_index(s, id) else { assert false; return }
+                assert s.cards[at].lines[0].text == round && typed_ask(s, id).is_empty()
+                send(mut s, .TypedAsk { id, text: "add the UPI ID" })
+                send(mut s, .Refine { id })
+            }
+            // Whether it asks back or fails, the request returns to the field.
+            apply_event(mut s, .Refined { id, result: .Ok(Refined { changed: false, reply: "Which one?" }) })
+            assert s.notice == .Some("Which one?") && typed_ask(s, id) == "add the UPI ID"
+            send(mut s, .Refine { id })
+            apply_event(mut s, .Refined { id, result: .Err(AppError.Status { status: 429, body: "slow down" }) })
+            assert s.problem is .Some(_) && typed_ask(s, id) == "add the UPI ID"
+            send(mut s, .Approve { id })
+            let written = std.sys.Fs.read_regular_bounded("/data/drafts/1-letter.md", 1000)?
+            assert (std.bytes.to_str(written) catch { _ => "" }).contains("Short, please.")
+        }
+    }
+}
+
+test "the new words land with the buttons held, and stop the old ones being read out" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data") } {
+            let id = queue("Letter", .SaveDraft)?
+            let s = open_state(settings(true))
+            send(mut s, .Select { id })
+            send(mut s, .Listen { id })
+            send(mut s, .TypedAsk { id, text: "shorten this" })
+            assert stops_after(mut s, .Refine { id })
+            let jobs = std.sync.Channel.new<Work>(1)
+            let events = std.sync.Channel.new<JobEvent>(1)
+            let stops = std.sync.Channel.new<()>(1)
+            let cmds = ui.Cmds.new<Msg>()
+            let _ = events.try_send(.Refined { id, result: .Ok(Refined { changed: true, reply: "Done." }) })
+            update(mut s, .Poll, mut cmds, jobs, events, stops)
+            update(mut s, .Approve { id }, mut cmds, jobs, events, stops)
+            std.sync.Channel.release(move jobs)
+            std.sync.Channel.release(move events)
+            std.sync.Channel.release(move stops)
+            assert s.locked && Db.get_item(id)?.status == Status.Pending
+        }
+    }
+}
+
+test "the trace names only what worked on the draft" {
+    let pdf = item(1, "t", "x", .Some("/Users/me/a.pdf"), .SaveDraft)
+    pdf.doc_extract = .Some("text")
+    // Made before the model was kept.
+    assert card_of(pdf, HOME).trace == "Document AI  ·  Read-only"
+    pdf.drafted_by = .Some("Sarvam 105B")
+    assert card_of(pdf, HOME).trace == "Document AI  ·  Sarvam 105B  ·  Read-only"
+    pdf.source_path = .Some("/Users/me/a.m4a")
+    pdf.prism_confidence = .Some(0.9)
+    pdf.translation = .Some(Translation { lang: "hi-IN", title: "t", body: "x" })
+    assert card_of(pdf, HOME).trace == "Saaras  ·  Prism  ·  Sarvam 105B  ·  Translate  ·  Read-only"
+    assert card_of(item(1, "t", "x", .None, .SaveDraft), HOME).trace == "Read-only"
+}
+
+/// What the window is told when Return is pressed in `field`.
+priv fn press_return(mut s: State, field: ui.Id, mods: ui.Mods) -> str {
     let scene = ui.Scene.open<Msg>(256, WINDOW_W, WINDOW_H)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-    let bar = root().child("top").child("bar")
-    assert scene.rect_of(file_field()) is .None
-    let .Some(name) = scene.rect_of(bar.child("file_name")) else { assert false; return }
-    assert click(mut scene, mut s, name.x + 20.0, name.y + 10.0) == "${std.text.show(Msg.EditFile)};"
-    // Opening it puts the keyboard in the field, and that must not shut it again.
-    scene.input_with(mut s, .Down { x: name.x + 20.0, y: name.y + 10.0 }, draw, path_only)
-    scene.input_with(mut s, .Up { x: name.x + 20.0, y: name.y + 10.0 }, draw, path_only)
-    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-    assert s.file_open && scene.eph.focus == file_field()
-
-    s.file_open = true
-    let scene = ui.Scene.open<Msg>(256, WINDOW_W, WINDOW_H)
-    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-    let .Some(field) = scene.rect_of(file_field()) else { assert false; return }
-    assert field == name && s.file == LONG_PATH
-    // The keyboard arriving and leaving is what opens and shuts it.
+    scene.input_with(mut s, .Focus { id: field }, draw, note)
     s.notice = .None
-    for id in [file_field(), bar.child("prompt")] {
-        scene.input_with(mut s, .Focus { id }, draw, note)
+    scene.input_with(mut s, .Key { key: .Enter, mods }, draw, note)
+    (s.notice ?? "").clone()
+}
+
+test "Return updates the draft, and Command Return approves only when none is waiting" {
+    let s = worst_state()
+    let ask = root().child("panes").child("pane").child("ask").child("line").child("refine3")
+    let send = "${std.text.show(Msg.Refine { id: 3 })};"
+    assert press_return(mut s, ask, ui.Mods {}) == send
+    assert press_return(mut s, ask, ui.Mods { cmd: true }) == send
+    s.asks = []
+    assert press_return(mut s, ask, ui.Mods { cmd: true }) == "${std.text.show(Msg.Approve { id: 3 })};"
+    s.selected = .None
+    for mods in [ui.Mods {}, ui.Mods { cmd: true }] { assert press_return(mut s, prompt_field(), mods) == "${std.text.show(Msg.Submit)};" }
+}
+
+test "a move has nothing to refine" {
+    let s = worst_state()
+    let pane = root().child("panes").child("pane")
+    for id in [3i64, 2i64] {
+        s.selected = .Some(id)
+        let scene = ui.Scene.open<Msg>(256, WINDOW_W, WINDOW_H)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert scene.rect_of(pane.child("ask")) is .Some(_) == (id == 3) && scene.rect_of(pane.child("dock")) is .Some(_)
     }
-    assert s.notice == .Some("${std.text.show(Msg.FileFocus { on: true })};${std.text.show(Msg.FileFocus { on: false })};")
 }

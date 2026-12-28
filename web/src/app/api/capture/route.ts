@@ -1,0 +1,94 @@
+import { failure, guard, problem } from "@/lib/guard";
+import { ASK, ASK_MEMO } from "@/lib/prompts";
+import { AppError, draft, FAST_MODEL, MODEL_105B, quickBrief, readDocument, transcribe, type Attachment, type Run } from "@/lib/sarvam";
+import type { RunEvent } from "@/lib/steps";
+import { audioType, clipped, MAX_BODY, MAX_FILE_BYTES, MAX_PROMPT, MAX_TITLE, sortOf } from "@/lib/text";
+
+export const maxDuration = 300;
+
+/** Page objects a PDF shows in plain sight. Compressed ones hide theirs, and the size limit covers those. */
+const MAX_PAGES = 10;
+
+async function checkFile(file: File) {
+  if (!file.size) throw new AppError("That file is empty.", 400);
+  if (file.size > MAX_FILE_BYTES) throw new AppError("Files here can be 4 MB. The Mac app takes up to 100 MB.", 413);
+  const { reader } = sortOf(file.name);
+  if (reader === "none") throw new AppError("Marrow reads PDFs, images, voice memos and text files.", 415);
+  if (reader !== "document") return;
+  const pages = Buffer.from(await file.arrayBuffer()).toString("latin1").match(/\/Type\s*\/Page\b/g)?.length ?? 0;
+  if (pages > MAX_PAGES) throw new AppError(`PDFs here can have ${MAX_PAGES} pages. The Mac app has no page limit.`, 413);
+}
+
+async function read(file: File, run: Run): Promise<Attachment> {
+  const mime = audioType(file.name);
+  const plain = sortOf(file.name).reader === "plain";
+  const input = `${file.name}, ${Math.ceil(file.size / 1000)} KB`;
+  const shown = (text: string) => ({ result: `Read ${text.length} characters`, output: clipped(text, 1500) });
+  const text = mime ? await run({ tool: "Saaras", doing: "Listening to the recording", input }, () => transcribe(file, mime), (t) => ({ result: `Heard ${t.split(/\s+/).length} words`, output: t }))
+    : plain ? await file.text()
+    : await run({ tool: "Document AI", doing: `Reading ${file.name}`, input }, () => readDocument(file), shown);
+  if (!text.trim()) throw new AppError("No text was found in that file.", 422);
+  // The name goes into a prompt, inside quotes.
+  return { name: file.name.replace(/["<>\p{C}]/gu, ""), text };
+}
+
+/** Reads the file if there is one, then drafts. Answers one JSON line per step, so the page can show each. */
+export async function POST(req: Request) {
+  try {
+    guard("capture", req);
+    if (Number(req.headers.get("content-length")) > MAX_FILE_BYTES + 100_000) throw new AppError("Files here can be 4 MB. The Mac app takes up to 100 MB.", 413);
+    const form = await req.formData().catch(() => { throw new AppError("The request isn't a valid form.", 400); });
+    const given = form.get("prompt");
+    const prompt = typeof given === "string" ? given.trim() : "";
+    if (prompt.length > MAX_PROMPT) throw new AppError(`Prompts here can be ${MAX_PROMPT} characters.`, 413);
+    const file = form.get("file");
+    const attached = file instanceof File ? file : null;
+    if (!prompt && !attached) throw new AppError("Type what you're putting off, or add a file.", 400);
+    if (attached) await checkFile(attached);
+    const model = form.get("model") === "deepseek" ? FAST_MODEL : MODEL_105B;
+    const fromPulse = form.get("source") === "pulse";
+
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      async start(out) {
+        // A visitor who left closes the stream, and writing to it then throws.
+        const tell = (event: RunEvent) => { try { out.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)); } catch {} };
+        let calls = 0;
+        const run: Run = async ({ tool, doing, input }, work, done) => {
+          const id = ++calls;
+          const from = performance.now();
+          tell({ type: "start", id, tool, doing, input });
+          const made = await work();
+          tell({ type: "done", id, ms: Math.round(performance.now() - from), ...done(made) });
+          return made;
+        };
+        try {
+          const source = attached && await read(attached, run);
+          if (req.signal.aborted) return;
+          const ask = prompt || (source && audioType(source.name) ? ASK_MEMO : ASK);
+          // Only a nicer title depends on the brief, so its failure must not cost the draft.
+          const [made, brief] = await Promise.all([
+            draft(ask, source, model, run),
+            fromPulse && source
+              ? run({ tool: "Token Factory", doing: "Naming it for the queue", input: source.name }, () => quickBrief(source.text), (b) => ({ result: `Named it "${clipped(b.title, MAX_TITLE)}"`, output: b.summary })).catch(() => null)
+              : null,
+          ]);
+          tell({
+            type: "ready",
+            title: clipped(brief?.title.trim() || made.title, MAX_TITLE),
+            body: clipped(made.body, MAX_BODY - 1),
+            summary: brief?.summary ?? "",
+            extract: clipped(source?.text ?? "", 20_000),
+          });
+        } catch (e) {
+          tell({ type: "failed", error: problem(e).error });
+        } finally {
+          try { out.close(); } catch {}
+        }
+      },
+    });
+    return new Response(stream, { headers: { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" } });
+  } catch (e) {
+    return failure(e);
+  }
+}

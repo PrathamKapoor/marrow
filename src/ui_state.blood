@@ -2,7 +2,7 @@
 namespace marrow
 
 /// Where the window's files are, and whether captures can run at all.
-pub struct Settings { pub home: str, pub data_dir: str, pub working_dir: str, pub has_key: bool, pub pulse_dir: str = "~/Downloads" }
+pub struct Settings { pub home: str, pub data_dir: str, pub has_key: bool, pub pulse_dir: str = "~/Downloads" }
 
 pub struct Job { pub prompt: str, pub file: Option<str>, pub fast: bool = false }
 
@@ -12,10 +12,11 @@ pub enum Work {
     Translate { id: i64, title: str, body: str, lang: str },
     Look(Watch),
     Speak { title: str, body: str, lang: str },
+    Refine { id: i64, request: str, fast: bool },
 }
 
 /// As many as there are kinds of `Work`, so none waits for another.
-pub const WORKERS: u64 = 4
+pub const WORKERS: u64 = 5
 
 /// What a worker reports back. Every capture ends with one `Queued` or `Failed`, and the other kinds
 /// with one event of their own.
@@ -28,10 +29,12 @@ pub enum JobEvent {
     Looked { watch: Watch, result: Result<Found, AppError> },
     /// The sound ended or was stopped, or there was none.
     Spoke { result: Result<bool, AppError> },
+    /// The new words are already saved when this says it worked.
+    Refined { id: i64, result: Result<Refined, AppError> },
 }
 
 @derive(Copy, std.Eq, std.Show)
-pub enum Stage { Idle, Reading, Drafting, Ready }
+pub enum Stage { Idle, Reading, Drafting }
 
 /// What the left rail lists.
 @derive(Copy, std.Eq, std.Show)
@@ -40,12 +43,17 @@ pub enum Rail { Queue, Activity }
 @derive(std.Eq, std.Show)
 pub enum Msg {
     TypedPrompt(str),
-    TypedFile(str),
-    /// Swaps the short file name for the field that holds the whole path.
-    EditFile,
-    FileFocus { on: bool },
+    /// What is typed in one draft's Refine field. It carries the draft, so it can never be sent about another.
+    TypedAsk { id: i64, text: str },
+    /// Opens Finder's own picker.
+    Attach,
+    Detach,
+    /// Puts the open draft away to start a new task.
+    New,
     ShowRail(Rail),
     Submit,
+    Refine { id: i64 },
+    ToggleSource,
     Poll,
     Tick,
     Select { id: i64 },
@@ -75,6 +83,8 @@ pub struct Card {
     /// The file as it was attached, with the home folder as "~".
     pub file_path: str,
     pub request: str,
+    /// What worked on it, on one line, such as "Document AI · Sarvam 105B · Read-only".
+    pub trace: str,
     /// What Document AI read or Saaras heard, to check the draft against.
     pub extract: Vec<Line>,
     /// What approving does, then the exact path it does it to.
@@ -99,12 +109,17 @@ pub struct Entry {
 pub struct State {
     pub settings: Settings,
     pub prompt: str = "",
+    /// The attached file's whole path, or empty.
     pub file: str = "",
-    /// True while the path is being edited, so the field shows all of it.
-    pub file_open: bool = false,
+    /// What is typed in each draft's Refine field and not sent yet.
+    pub asks: Vec<(i64, str)> = [],
+    /// The refinement under way: the draft and what was asked.
+    pub refining: Option<(i64, str)> = Option.None,
+    /// Whether what the open draft was made from is unfolded.
+    pub source_open: bool = false,
     /// The capture the worker has, kept so a failure can hand the text back.
     pub job: Option<Job> = Option.None,
-    /// Drafts with the Token Factory model in place of 105B.
+    /// Drafts and refines with the Token Factory model in place of 105B.
     pub fast: bool = false,
     pub pulse_on: bool = false,
     /// `None` while a worker has it.
@@ -119,8 +134,6 @@ pub struct State {
     /// True while a `Poll` is on its way, so there is never more than one.
     pub polling: bool = false,
     pub stage: Stage = Stage.Idle,
-    /// Which model the capture under way was started with.
-    pub job_fast: bool = false,
     /// The reading step's name for this capture. Empty when it has no file.
     pub reading: str = "",
     pub cards: Vec<Card> = [],
@@ -128,7 +141,7 @@ pub struct State {
     pub rail: Rail = Rail.Queue,
     pub entries: Vec<Entry> = [],
     pub problem: Option<str> = Option.None,
-    /// What the last approval or skip did.
+    /// What the last approval or dismissal did.
     pub notice: Option<str> = Option.None,
     /// False until the queue has been read, so a broken store never looks like an empty one.
     pub loaded: bool = false,
@@ -138,11 +151,29 @@ pub struct State {
 }
 
 priv const POLL_MS: i64 = 50
-/// How long approve and skip stay off after one was used. The next card slides under the pointer,
+/// How long approve and dismiss stay off after one was used. The next card slides under the pointer,
 /// so a double click or a held key would otherwise act on a card nobody read.
 priv const LOCK_MS: i64 = 400
 
 pub fn State.is_busy(s: State) -> bool { s.job is .Some(_) }
+
+pub fn State.is_refining(s: State, id: i64) -> bool { s.refining is .Some(work) && work.0 == id }
+
+pub fn State.can_refine(s: State, id: i64) -> bool {
+    s.refining is .None && !(s.translating is .Some(work) && work.0 == id) && !typed_ask(s, id).trim().is_empty()
+}
+
+pub fn typed_ask(s: State, id: i64) -> str {
+    for ask in s.asks { if ask.0 == id { return ask.1.clone() } }
+    ""
+}
+
+priv fn set_ask(mut s: State, id: i64, text: str) {
+    let asks: Vec<(i64, str)> = []
+    for ask in s.asks { if ask.0 != id { asks.push(ask.clone()) } }
+    if !text.is_empty() { asks.push((id, text.clone())) }
+    s.asks = move asks
+}
 
 pub fn State.can_capture(s: State) -> bool { !s.is_busy() && !s.prompt.trim().is_empty() }
 
@@ -154,13 +185,17 @@ pub fn open_state(move settings: Settings) -> State needs { Db, std.sys.Clock } 
 }
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Work>, events: std.sync.Channel<JobEvent>, stops: std.sync.Channel<()>)
-    needs { FsWrite, Db, std.sys.Clock }
+    needs { FsWrite, Db, std.sys.Clock, ui.desktop.Host }
 {
+    let before = s.selected
     match move msg {
         .TypedPrompt(text) => { s.prompt = move text; quiet(mut s) }
-        .TypedFile(text) => { s.file = move text; s.file_open = true; quiet(mut s) }
-        .EditFile => { s.file_open = true; cmds.focus(file_field()) }
-        .FileFocus { on } => s.file_open = on
+        .TypedAsk { id, text } => { set_ask(mut s, id, text); quiet(mut s) }
+        .Attach => attach(mut s, mut cmds)
+        .Detach => s.file = ""
+        .New => { s.selected = .None; cmds.focus(prompt_field()) }
+        .Refine { id } => refine_card(mut s, id, mut cmds, jobs)
+        .ToggleSource => s.source_open = !s.source_open
         .ShowRail(rail) => s.rail = rail
         .Submit => submit(mut s, mut cmds, jobs)
         .Poll => {
@@ -168,7 +203,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.syn
                 match events.try_recv() {
                     .Ok(event) => {
                         // The words under the pointer change, so a press meant for the old ones must miss.
-                        if event is .Translated { .. } { hold_buttons(mut s, mut cmds) }
+                        if event is .Translated { .. } | .Refined { .. } | .Queued { .. } { hold_buttons(mut s, mut cmds) }
                         apply_event(mut s, move event)
                     }
                     .Err(_) => break
@@ -192,7 +227,38 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.syn
         .Listen { id } => listen(mut s, id, mut cmds, jobs, stops)
         .StopListening => stop_speech(mut s, stops)
     }
+    if s.selected != before { s.source_open = false }
     if speech_is_stale(s) { stop_speech(mut s, stops) }
+}
+
+priv const FILE_TYPES: [str; 7] = ["pdf", "png", "jpg", "jpeg", "wav", "mp3", "m4a"]
+
+/// Asks Finder for a file to start a new task with. Cancelling changes nothing.
+priv fn attach(mut s: State, mut cmds: ui.Cmds<Msg>) needs { ui.desktop.Host } {
+    quiet(mut s)
+    let types: Vec<str> = []
+    for t in FILE_TYPES { types.push(t.clone()) }
+    let picked = ui.desktop.Host.open_files(ui.desktop.OpenFileOptions { title: .Some("Attach a file"), prompt: .Some("Attach"), allowed_extensions: move types }) catch {
+        e => { s.problem = .Some("Couldn't open the file picker: ${std.text.show(e)}"); return }
+    }
+    if picked is .Some(paths) && !paths.is_empty() {
+        s.file = paths[0].clone()
+        s.selected = .None
+        cmds.focus(prompt_field())
+    }
+}
+
+/// Hands a refinement to a worker. The draft can't be approved, dismissed or translated until it is back.
+priv fn refine_card(mut s: State, id: i64, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Work>) {
+    let .Some(at) = card_index(s, id) else { return }
+    if !s.can_refine(id) || s.cards[at].lang.is_empty() { return }
+    quiet(mut s)
+    if !s.settings.has_key { s.problem = .Some(NO_KEY); return }
+    let request = typed_ask(s, id).trim()
+    if jobs.try_send(.Refine { id, request: request.clone(), fast: s.fast }) is .Err(_) { s.problem = .Some("Couldn't send that. Try again."); return }
+    s.refining = .Some((id, request))
+    set_ask(mut s, id, "")
+    keep_polling(mut s, mut cmds)
 }
 
 /// The sound belongs to the draft on screen, in its language. Once that is gone, so is its Stop button.
@@ -200,6 +266,7 @@ priv fn speech_is_stale(s: State) -> bool {
     let .Some(spoken) = s.speaking else { return false }
     if s.selected != .Some(spoken.0) { return true }
     if s.translating is .Some(work) && work.0 == spoken.0 { return true }
+    if s.is_refining(spoken.0) { return true }
     let .Some(at) = card_index(s, spoken.0) else { return true }
     s.cards[at].lang != spoken.1
 }
@@ -208,7 +275,7 @@ priv fn listen(mut s: State, id: i64, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Cha
     if s.speaking is .Some(_) { return }
     let .Some(at) = card_index(s, id) else { return }
     let lang = s.cards[at].lang.clone()
-    if lang.is_empty() { return }
+    if lang.is_empty() || s.is_refining(id) { return }
     quiet(mut s)
     if !s.settings.has_key { s.problem = .Some(NO_KEY); return }
     let item = Db.get_item(id) catch { e => { s.problem = .Some(error_line(e)); return } }
@@ -228,7 +295,7 @@ priv fn stop_speech(mut s: State, stops: std.sync.Channel<()>) {
 
 /// Asks again soon, while a worker still owes an event.
 priv fn keep_polling(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.polling || !(s.is_busy() || s.looking || s.translating is .Some(_) || s.speaking is .Some(_)) { return }
+    if s.polling || !(s.is_busy() || s.looking || s.translating is .Some(_) || s.speaking is .Some(_) || s.refining is .Some(_)) { return }
     s.polling = true
     cmds.after(std.time.millis(POLL_MS), .Poll)
 }
@@ -262,7 +329,7 @@ priv fn look_again(mut s: State, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<
 
 /// Shows a draft in `lang`: at once if it has it already, or when a worker has translated it.
 priv fn translate_card(mut s: State, id: i64, lang: str, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Work>) needs { Db } {
-    if s.translating is .Some(_) { return }
+    if s.translating is .Some(_) || s.is_refining(id) { return }
     let .Some(at) = card_index(s, id) else { return }
     if s.cards[at].lang.is_empty() || s.cards[at].lang == lang { return }
     quiet(mut s)
@@ -286,7 +353,6 @@ priv fn translate_card(mut s: State, id: i64, lang: str, mut cmds: ui.Cmds<Msg>,
 priv fn quiet(mut s: State) {
     s.problem = .None
     s.notice = .None
-    if s.stage is .Ready { s.stage = .Idle }
 }
 
 priv fn submit(mut s: State, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Work>) {
@@ -297,30 +363,17 @@ priv fn submit(mut s: State, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Work
         return
     }
     let prompt = s.prompt.trim()
-    let file = file_path(s.file, s.settings.working_dir)
+    let file: Option<str> = if s.file.is_empty() { .None } else { .Some(s.file.clone()) }
     if jobs.try_send(.Capture(Job { prompt: prompt.clone(), file: file.clone(), fast: s.fast })) is .Err(_) {
         s.problem = .Some("The last capture is still running. Try again in a moment.")
         return
     }
     s.reading = if file is .Some(path) { if path.ends_with(".pdf") || path.ends_with(".PDF") { "Reading PDF" } else if audio_type(path) is .Some(_) { "Transcribing" } else { "Reading image" } } else { "" }
     s.stage = if file is .Some(_) { Stage.Reading } else { Stage.Drafting }
-    s.job_fast = s.fast
-    s.job = .Some(Job { prompt, file: if file is .Some(_) { .Some(s.file.clone()) } else { .None }, fast: s.fast })
+    s.job = .Some(Job { prompt, file, fast: s.fast })
     s.prompt = ""
     s.file = ""
-    s.file_open = false
     keep_polling(mut s, mut cmds)
-}
-
-/// The typed path without the quotes a paste can carry, made absolute. `None` when nothing was typed.
-pub fn file_path(typed: str, working_dir: str) -> Option<str> {
-    let path = typed.trim()
-    for quote in ["'", "\""] {
-        if path.len() >= 2 && path.starts_with(quote) && path.ends_with(quote) { path = path[1..path.len() - 1].clone() }
-    }
-    if path.is_empty() { return .None }
-    if path.starts_with("/") || path.starts_with("~/") { return .Some(path) }
-    .Some(std.path.join(working_dir, path))
 }
 
 pub fn apply_event(mut s: State, move event: JobEvent) needs { FsWrite, Db } {
@@ -328,10 +381,13 @@ pub fn apply_event(mut s: State, move event: JobEvent) needs { FsWrite, Db } {
         .Reading => s.stage = .Reading
         .Drafting => s.stage = .Drafting
         .Queued { id } => {
-            s.stage = .Ready
+            s.stage = .Idle
             s.job = .None
-            if s.selected is .None { s.selected = .Some(id) }
+            // Opens by itself, but never over something being typed or read.
+            let watched = s.selected is .None && s.prompt.is_empty() && s.file.is_empty()
+            if watched { s.selected = .Some(id) }
             reload(mut s)
+            if !watched && card_index(s, id) is .Some(at) { s.notice = .Some("New draft: ${clipped(s.cards[at].title, MAX_TITLE)}") }
         }
         .Failed { problem } => {
             s.stage = .Idle
@@ -351,6 +407,18 @@ pub fn apply_event(mut s: State, move event: JobEvent) needs { FsWrite, Db } {
                 s.notice = .Some("Now in ${language_name(done.lang)}. Approve writes this version.")
             } catch { e => s.problem = .Some(error_line(e)) }
             reload(mut s)
+        }
+        .Refined { id, result } => {
+            let asked = if s.refining is .Some(work) { work.1.clone() } else { "" }
+            s.refining = .None
+            reload(mut s)
+            let changed = false
+            match move result {
+                .Ok(done) => { changed = done.changed; s.notice = .Some(done.reply.clone()) }
+                .Err(e) => s.problem = .Some(error_line(e))
+            }
+            // To add the missing detail or try again. Never over what was typed since.
+            if !changed && typed_ask(s, id).is_empty() { set_ask(mut s, id, asked) }
         }
         .Spoke { result } => {
             s.speaking = .None
@@ -379,7 +447,7 @@ priv fn show_found(mut s: State, found: Found) needs { FsWrite, Db } {
     reload(mut s)
 }
 
-/// Turns approve, skip and undo off for a moment; returns whether they already were. Started again on
+/// Turns approve, dismiss and undo off for a moment; returns whether they already were. Started again on
 /// every ignored press, so a held key never gets through.
 priv fn hold_buttons(mut s: State, mut cmds: ui.Cmds<Msg>) -> bool {
     let was_locked = s.locked
@@ -401,10 +469,12 @@ priv fn undo_move(mut s: State, id: i64, mut cmds: ui.Cmds<Msg>) needs { FsWrite
 }
 
 priv fn decide(mut s: State, id: i64, approving: bool, mut cmds: ui.Cmds<Msg>) needs { FsWrite, Db } {
+    // The words are about to change, so nothing can be decided about them.
+    if s.is_refining(id) { return }
     if hold_buttons(mut s, mut cmds) { return }
     let .Some(at) = card_index(s, id) else { return }
     quiet(mut s)
-    let done = if approving { "Approved ${s.cards[at].target}" } else { "Skipped ${s.cards[at].title}" }
+    let done = if approving { "Approved ${s.cards[at].target}" } else { "Dismissed ${s.cards[at].title}" }
     let result: Result<(), AppError> = try {
         if approving { let _ = approve(id, std.path.join(s.settings.data_dir, "drafts"))? } else { Db.skip_item(id)? }
     }
@@ -433,8 +503,7 @@ pub fn reload(mut s: State) needs { Db } {
         s.loaded = true
     } catch { e => s.problem = .Some(error_line(e)) }
     let .Some(id) = s.selected else { return }
-    if card_index(s, id) is .Some(_) { return }
-    s.selected = if s.cards.is_empty() { .None } else { .Some(s.cards[std.num.min<u64>(old_at, s.cards.len() - 1)].id) }
+    if card_index(s, id) is .None { s.selected = if s.cards.is_empty() { .None } else { .Some(s.cards[std.num.min<u64>(old_at, s.cards.len() - 1)].id) } }
 }
 
 priv fn step_selection(mut s: State, down: bool) {
@@ -474,6 +543,7 @@ pub fn card_of(item: Item, home: str) -> Card {
         file_name: last_part(path),
         file_path: from_home(path, home),
         request: item.raw_input.clone(),
+        trace: trace_line(item),
         extract: prose_lines(item.doc_extract ?? ""),
         action: if item.action is .SaveDraft { "Write Markdown draft" } else { "Move file" },
         target: target_line(planned_op(item, "drafts"), home),
@@ -482,10 +552,26 @@ pub fn card_of(item: Item, home: str) -> Card {
     }
 }
 
+/// Names only what the item shows was used: text files are read without a product, and older drafts
+/// didn't keep their model.
+priv fn trace_line(item: Item) -> str {
+    let steps: Vec<str> = []
+    let ext = extension(item.source_path ?? "")
+    if item.doc_extract is .Some(_) {
+        if audio_type(item.source_path ?? "") is .Some(_) { steps.push("Saaras") }
+        else if ext == "pdf" || ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "tif" || ext == "tiff" { steps.push("Document AI") }
+    }
+    if item.prism_confidence is .Some(_) { steps.push("Prism") }
+    if item.drafted_by is .Some(model) { steps.push(model.clone()) }
+    if item.translation is .Some(_) { steps.push("Translate") }
+    steps.push("Read-only")
+    std.text.join(steps, "  ·  ")
+}
+
 pub fn entry_of(done: Activity, settings: Settings) -> Entry {
     let op = done.op ?? planned_op(done.item, "drafts")
     let drafts = std.path.join(settings.data_dir, "drafts")
-    // Drafts read the way the dock showed them. A moved file is somewhere else, so it keeps its path.
+    // Drafts read the way the approval bar showed them. A moved file is somewhere else, so it keeps its path.
     if op.dst_path.starts_with("$drafts/") { op.dst_path = "drafts${op.dst_path[drafts.len()..op.dst_path.len()]}" }
     Entry {
         id: done.item.id,
@@ -495,7 +581,7 @@ pub fn entry_of(done: Activity, settings: Settings) -> Entry {
             .Approved => if done.item.action is .SaveDraft { "Wrote" } else { "Moved" }
             .AutoDone => if done.item.prism_confidence is .Some(p) { "Pulse moved it, ${(p * 100.0).to_u64()}% sure" } else { "Pulse moved it" }
             .Undone => "Undone"
-            .Skipped => "Skipped"
+            .Skipped => "Dismissed"
             .Pending => "Pending"
         },
         target: if done.item.status is .Undone { "Back at ${from_home(op.src_path, settings.home)}" } else { target_line(op, settings.home) },
@@ -540,11 +626,11 @@ pub fn error_line(e: AppError) -> str {
         .Status { status, body } => "Sarvam answered $status: ${clipped(body, MAX_DETAIL)}"
         .Transport { detail } => "Can't reach Sarvam: ${clipped(detail, MAX_DETAIL)}"
         .BadReply { detail } => "Sarvam's reply didn't make sense: ${clipped(detail, MAX_DETAIL)}"
-        .TruncatedStream => "The draft stream broke off, so nothing was queued. Capture again."
-        .Incomplete { finish_reason } => "The draft stopped early ($finish_reason), so nothing was queued."
+        .TruncatedStream => "The draft stream broke off, so nothing was kept. Send it again."
+        .Incomplete { finish_reason } => "The draft stopped early ($finish_reason), so nothing was kept."
         .BadPlan { detail } => "The plan can't be used: ${clipped(detail, MAX_DETAIL)}"
         .DocFailed { status, detail } => "Couldn't read the file ($status): ${clipped(detail, MAX_DETAIL)}"
-        .DocTimeout { .. } => "Reading the file took too long. Capture again."
+        .DocTimeout { .. } => "Reading the file took too long. Send it again."
         .BadLanguage { code } => "Marrow doesn't speak $code."
         .NotFound { id } => "Item $id is gone."
         .NotPending { id, status } => "Item $id is already ${std.text.show(status)}."
