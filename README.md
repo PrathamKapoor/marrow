@@ -2,8 +2,7 @@
 
 # marrow
 
-<!-- TODO before submitting: put the live address in place of "coming soon". -->
-**Live preview:** _coming soon_ · **Demo video:** [71 seconds, with sound](assets/marrow-demo.mp4) · **Launch video:** [17 seconds, with sound](assets/marrow-launch.mp4)
+**Live preview:** [marrow-rushil.vercel.app](https://marrow-rushil.vercel.app) · **Demo video:** [71 seconds, with sound](assets/marrow-demo.mp4) · **Launch video:** [17 seconds, with sound](assets/marrow-launch.mp4)
 
 A minimal native macOS agent built in [Blood](https://github.com/anomalyco/blood) (`0.0.20`) for the **Sarvam Year-End Hackathon (Dec 25–30, 2026, Resolution 05: Stop Procrastinating)**.
 
