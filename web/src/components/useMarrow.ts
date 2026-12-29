@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { askPulse, capture, refine, speak, translate, type Draft } from "@/lib/client";
+import recorded from "@/lib/recorded.json";
 import { MAX_SOURCE } from "@/lib/refine";
 import { advance, type RunEvent, type Step, type Tool } from "@/lib/steps";
 import { audioType, clipped, draftFileName, languageName, MAX_FILE_BYTES, sortOf, spokenPieces, writtenIn, type LangCode } from "@/lib/text";
@@ -151,6 +152,21 @@ export function useMarrow() {
     return true;
   }
 
+  /** Opens a draft that is waiting. With none, it puts the recorded run of the sample circular in the queue, so nothing is called. */
+  function openSome() {
+    if (open?.status === "waiting" && open.artifact) return;
+    const waiting = items.find((t) => t.status === "waiting" && t.artifact);
+    if (waiting) return select(waiting.id);
+    const { title, body, steps } = recorded.run;
+    const id = nextId.current++;
+    stopSpeaking();
+    settle();
+    setItems((all) => [{ id, badge: "PDF", kind: "draft", status: "waiting", title, fileName: steps[0].input, extract: "", target: targetOf(id, title), by: "", steps: steps as Step[], note: "", artifact: artifactOf({ title, body }) }, ...all]);
+    setOpenId(id);
+    setTab(0);
+    setNotice("A recorded draft of the sample circular. Changes you make to it are live.");
+  }
+
   async function work(id: number) {
     const sent = captures.current.get(id);
     if (!sent || running.current) return;
@@ -257,7 +273,7 @@ export function useMarrow() {
 
   const undo = (id: number) => patch(id, (t) => ({ status: "Undone", target: `~/Downloads/${t.fileName}` }));
 
-  return { items, open, tab, model, busy, notice, translating, refining, changing, speaking, setTab, setModel, select, send, retry: work, update, takeBack, show, listen, stopSpeaking, decide, undo, say: setNotice };
+  return { items, open, tab, model, busy, notice, translating, refining, changing, speaking, setTab, setModel, select, openSome, send, retry: work, update, takeBack, show, listen, stopSpeaking, decide, undo, say: setNotice };
 }
 
 export type Marrow = ReturnType<typeof useMarrow>;

@@ -63,11 +63,8 @@
   --hairline-lo: #2b2525;
 }
 
-.hero-shade {
-  background:
-    linear-gradient(to top, var(--color-canvas), transparent 36%),
-    linear-gradient(to right, rgb(12 10 10 / 0.82), rgb(12 10 10 / 0.5) 45%, transparent 75%);
-}
+.light canvas { opacity: 1; transition: opacity 900ms ease; }
+@starting-style { .light canvas { opacity: 0; } }
 .fade-end { mask-image: linear-gradient(to bottom, #000 70%, transparent); }
 
 /* A card whose border is lit from where the pointer is, after the spotlight cards on 21st.dev and Hover.dev. */

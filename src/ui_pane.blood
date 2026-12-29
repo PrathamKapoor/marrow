@@ -3,35 +3,38 @@
 namespace marrow
 
 priv fn draw_pane(s: State, w: f32, mut v: ui.View<Msg>) {
-    let room = std.num.min<f32>(COLUMN_MAX_W, w - 2.0 * S6)
-    v.col("pane", ui.Box { h: .Fill }) { mut v =>
+    let room = std.num.min<f32>(COLUMN_MAX_W, w - 2.0 * SHEET_GAP - 2.0 * S6)
+    v.col("pane", ui.Box { h: .Fill, pad: ui.Insets.all(SHEET_GAP) }) { mut v =>
         if s.selected is .Some(id) && card_index(s, id) is .Some(at) {
-            let card = s.cards[at].clone()
-            draw_header(s, card, room, mut v)
-            rule(mut v, "header_rule")
-            // Keyed by item, so each draft opens at its top and keeps its own place.
-            v.scroll("draft$id", ui.Box { h: .Fill }) { mut v =>
-                v.col("page", ui.Box { gap: S2, max_w: COLUMN_MAX_W + 2.0 * S6, pad: ui.Insets.xy(S6, S5) }) { mut v =>
-                    // Dimmed while the words are being replaced.
-                    for i in 0..card.lines.len() { draw_line(card.lines[i], i, if s.is_refining(id) { MUTED } else { TEXT }, mut v) }
-                }
-            }
-            rule(mut v, "dock_rule")
-            // A move's paths can't be changed by asking, so it has nothing to type into.
-            if !card.lang.is_empty() { draw_refine(s, id, mut v) }
-            draw_dock(card, s.is_refining(id), mut v)
+            v.col("sheet", ui.Box { h: .Fill, style: panel_style(mut v) }) { mut v => draw_sheet(s, s.cards[at].clone(), room, mut v) }
             return
         }
         draw_empty(s, mut v)
-        rule(mut v, "dock_rule")
         draw_new_task(s, room, mut v)
     }
+}
+
+priv fn draw_sheet(s: State, card: Card, room: f32, mut v: ui.View<Msg>) {
+    let id = card.id
+    draw_header(s, card, room, mut v)
+    rule(mut v, "header_rule")
+    // Keyed by item, so each draft opens at its top and keeps its own place.
+    v.scroll("draft$id", ui.Box { h: .Fill }) { mut v =>
+        v.col("page", ui.Box { gap: S2, max_w: COLUMN_MAX_W + 2.0 * S6, pad: ui.Insets.xy(S6, S5) }) { mut v =>
+            // Dimmed while the words are being replaced.
+            for i in 0..card.lines.len() { draw_line(card.lines[i], i, if s.is_refining(id) { MUTED } else { TEXT }, mut v) }
+        }
+    }
+    rule(mut v, "dock_rule")
+    // A move's paths can't be changed by asking, so it has nothing to type into.
+    if !card.lang.is_empty() { draw_refine(s, id, mut v) }
+    draw_dock(card, s.is_refining(id), mut v)
 }
 
 priv fn draw_header(s: State, card: Card, room: f32, mut v: ui.View<Msg>) {
     let title = text_style(mut v, title_face(), TEXT)
     let muted = text_style(mut v, small(), MUTED)
-    v.col("header", ui.Box { gap: S2, pad: ui.Insets.xy(S6, S3) }) { mut v =>
+    v.col("header", ui.Box { gap: S2, pad: ui.Insets { left: S6, top: S5, right: S6, bottom: S3, specified: true } }) { mut v =>
         v.text_box("title", clipped(card.title, MAX_TITLE), .Fill, .Hug, title)
         v.text("trace", fit(mut v, card.trace, room, small(), FILE_END), muted)
         draw_source(s.source_open, card, room, mut v)
@@ -113,6 +116,8 @@ priv fn line_button(mut v: ui.View<Msg>, label: str, ready: bool, move msg: Msg)
         hover_bg: ink(if ready { CONTROL_HOVER } else { SURFACE })
         pressed_bg: ink(if ready { LIFTED } else { SURFACE })
         color: ink(if ready { TEXT } else { MUTED })
+        border: ink(if ready { RIM } else { HAIRLINE })
+        border_w: BORDER
         radius: RADIUS_CONTROL
         pad: ui.Insets.xy(S3, CONTROL_PAD_Y)
         font: strong()
@@ -137,7 +142,7 @@ priv fn draw_refine(s: State, id: i64, mut v: ui.View<Msg>) {
 
 priv fn draw_new_task(s: State, room: f32, mut v: ui.View<Msg>) {
     let style = field_style(mut v, s.prompt)
-    v.col("ask", line_box()) { mut v =>
+    v.col("ask", ui.Box { style: panel_style(mut v), gap: S2, max_w: COLUMN_MAX_W + 2.0 * S6, pad: ui.Insets.all(S3) }) { mut v =>
         if !s.file.is_empty() {
             let name = text_style(mut v, path_face(), TEXT)
             v.row("file", ui.Box { gap: S2, align: .Center }) { mut v =>
@@ -160,7 +165,7 @@ priv fn draw_dock(card: Card, waiting: bool, mut v: ui.View<Msg>) {
     let what = text_style(mut v, small(), MUTED)
     let target = text_style(mut v, path_face(), TEXT)
     let dismiss = button_style(mut v, BUTTON_PAD_Y, SURFACE, if waiting { SURFACE } else { LIFTED }, LIFTED, MUTED)
-    let approve = if waiting { button_style(mut v, BUTTON_PAD_Y, CONTROL, CONTROL, CONTROL, MUTED) } else { button_style(mut v, BUTTON_PAD_Y, BLOOD, BLOOD_HOVER, BLOOD_PRESSED, ON_BLOOD) }
+    let approve = if waiting { button_style(mut v, BUTTON_PAD_Y, CONTROL, CONTROL, CONTROL, MUTED) } else { button_style(mut v, BUTTON_PAD_Y, BLOOD, BLOOD_HOVER, BLOOD_PRESSED, ON_BLOOD, .Some(BLOOD_RIM)) }
     let tall = ui.Sizing.Fixed { pt: BUTTON_H }
     v.row("dock", ui.Box { style: face, gap: S2, align: .Center, pad: ui.Insets { left: S6, top: S3, right: S6, bottom: S3, specified: true } }) { mut v =>
         v.col("effect", ui.Box { gap: S1 }) { mut v =>
@@ -172,37 +177,28 @@ priv fn draw_dock(card: Card, waiting: bool, mut v: ui.View<Msg>) {
     }
 }
 
+/// The top of the new-task view, on the dark side of the light. While a task runs it says what it is
+/// waiting for, because the draft opens here.
 priv fn draw_empty(s: State, mut v: ui.View<Msg>) {
-    let title = text_style(mut v, title_face(), TEXT)
-    let muted = text_style(mut v, body(), MUTED)
-    if s.job is .Some(job) {
-        // Where the draft will open, so it says what it is waiting for.
-        v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(S5) }) { mut v =>
-            v.col("words", ui.Box { max_w: EMPTY_MAX_W, gap: S2 }) { mut v =>
-                v.text_box("title", stage_line(s, job), .Fill, .Hug, title)
-                v.text_box("body", clipped(job.prompt, MAX_TITLE), .Fill, .Hug, muted)
-            }
-        }
-        return
-    }
-    let head = if s.loaded { "What are you putting off?" } else { "The queue couldn't be read" }
-    let words = if s.loaded { "Say it below and Marrow drafts it. Attach… adds a PDF, a photo or a voice memo. Nothing is written until you approve it." } else { "The line at the bottom says why." }
-    v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(S5) }) { mut v =>
-        v.col("words", ui.Box { max_w: EMPTY_MAX_W, gap: S2 }) { mut v =>
-            v.text_box("title", head, .Fill, .Hug, title)
-            v.text_box("body", words, .Fill, .Hug, muted)
+    let (head, words) = if s.job is .Some(job) { (stage_line(s, job), clipped(job.prompt, MAX_TITLE)) }
+        else if s.loaded { ("What are you putting off?", "Say it below and Marrow drafts it. Attach… adds a PDF, a photo or a voice memo. Nothing is written until you approve it.") }
+        else { ("The queue couldn't be read", "The line at the bottom says why.") }
+    v.col("empty", ui.Box { h: .Fill, pad: ui.Insets { left: S5, top: S6, right: S5, bottom: S5, specified: true } }) { mut v =>
+        v.col("words", ui.Box { max_w: EMPTY_MAX_W, gap: S3 }) { mut v =>
+            v.text_box("title", head, .Fill, .Hug, text_style(mut v, head_face(), TEXT))
+            v.text_box("body", words, .Fill, .Hug, text_style(mut v, body(), TEXT))
         }
     }
 }
 
 priv fn draw_line(line: Line, ix: u64, color: u32, mut v: ui.View<Msg>) {
     let font = match line.kind {
-        .Heading => strong()
+        .Heading => draft_heading()
         .Code => path_face()
-        _ => body()
+        _ => draft_face()
     }
     let style = text_style(mut v, font, color)
-    let marker = text_style(mut v, body(), MUTED)
+    let marker = text_style(mut v, draft_face(), MUTED)
     let above = if line.kind is .Heading && ix > 0 { S3 } else { 0.0 }
     v.row_ix(ix, ui.Box { gap: S2, pad: ui.Insets { left: 0.0, top: above, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
         if line.kind is .Bullet { v.text_box("marker", line.marker, .Fixed { pt: S5 }, .Hug, marker) }

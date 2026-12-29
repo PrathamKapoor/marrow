@@ -54,6 +54,7 @@ pub enum Msg {
     Submit,
     Refine { id: i64 },
     ToggleSource,
+    ToggleHelp,
     Poll,
     Tick,
     Select { id: i64 },
@@ -117,6 +118,8 @@ pub struct State {
     pub refining: Option<(i64, str)> = Option.None,
     /// Whether what the open draft was made from is unfolded.
     pub source_open: bool = false,
+    /// Whether the Quick Start card is over the window.
+    pub help_open: bool = false,
     /// The capture the worker has, kept so a failure can hand the text back.
     pub job: Option<Job> = Option.None,
     /// Drafts and refines with the Token Factory model in place of 105B.
@@ -148,6 +151,8 @@ pub struct State {
     pub locked: bool = false,
     pub lock_turn: u64 = 0,
     pub now: i64 = 0,
+    /// The uploaded light. None in tests, and when the window's host refuses it: the window is then plain obsidian.
+    pub light: ui.ImageId = ui.ImageId.none(),
 }
 
 priv const POLL_MS: i64 = 50
@@ -196,6 +201,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.syn
         .New => { s.selected = .None; cmds.focus(prompt_field()) }
         .Refine { id } => refine_card(mut s, id, mut cmds, jobs)
         .ToggleSource => s.source_open = !s.source_open
+        .ToggleHelp => s.help_open = !s.help_open
         .ShowRail(rail) => s.rail = rail
         .Submit => submit(mut s, mut cmds, jobs)
         .Poll => {

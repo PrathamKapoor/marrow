@@ -15,3 +15,5 @@
 *.wav
 *.mp3
 *.m4a
+# The live page plays these recordings.
+!web/public/**/*.m4a

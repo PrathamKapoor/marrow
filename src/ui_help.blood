@@ -1,0 +1,76 @@
+/// The Quick Start card, and the button in the status strip that opens it.
+namespace marrow
+
+priv struct HelpStep { title: str, words: str, keys: str }
+
+priv const HELP_STEPS: [HelpStep; 4] = [
+    HelpStep { title: "Attach a PDF or voice memo", words: "Or type a task. Marrow drafts the first 80%.", keys: "⌘N" },
+    HelpStep { title: "Refine", words: "Type “shorter” or “more formal” to update the draft in place.", keys: "↵" },
+    HelpStep { title: "Translate and listen", words: "Pick one of 10 Indian languages, then Listen to hear it read aloud.", keys: "" },
+    HelpStep { title: "Approve or undo", words: "A draft is saved only when you approve it. Pulse, when on, files sure chores by itself. Undo file moves in Activity.", keys: "⌘↵" },
+]
+
+priv fn draw_help_button(mut v: ui.View<Msg>) {
+    let face = v.style(ui.Style {
+        hover_bg: ink(LIFTED)
+        pressed_bg: ink(CONTROL)
+        bg: no_ink()
+        border: ink(HAIRLINE)
+        border_w: BORDER
+        color: ink(MUTED)
+        corners: .Circle
+        pad: ui.Insets.xy(0.0, CHIP_PAD_Y)
+        font: small()
+        text_align: .Some(.Center)
+    })
+    v.button_box("help", "?", .Fixed { pt: HELP_BUTTON }, .Fixed { pt: HELP_BUTTON }, face, .ToggleHelp)
+}
+
+/// Covers the whole window, so no click or shortcut reaches the draft behind it.
+priv fn draw_help(mut v: ui.View<Msg>) {
+    let dim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(CANVAS, HELP_SCRIM)) })
+    v.stack("help_card", ui.Box { h: .Fill, style: dim }) { mut v =>
+        v.rect("outside", ui.Box { h: .Fill, style: v.style(ui.Style { bg: no_ink() }) })
+        v.on_click(.ToggleHelp)
+        v.decorative()
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let face = v.style(ui.Style {
+                overlay: true
+                blocks_input: true
+                bg: ink(SHEET)
+                border: ink(RIM)
+                border_w: BORDER
+                radius: RADIUS_PANEL
+                shadow_blur: SHADOW_BLUR
+                shadow_dy: SHADOW_DY
+                shadow_alpha: SHADOW_ALPHA
+            })
+            v.col("card", ui.Box { w: .Fixed { pt: HELP_W }, h: .Hug, style: face, gap: S4, pad: ui.Insets.all(S5) }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, .ToggleHelp)
+                v.row("top", ui.Box { align: .Center }) { mut v =>
+                    v.text_box("title", "Quick Start", .Fill, .Hug, text_style(mut v, title_face(), TEXT))
+                    v.button_box("close", "Close", .Fixed { pt: GO_W }, .Fixed { pt: CHIP_H }, chip_style(mut v, true), .ToggleHelp)
+                }
+                for i in 0..HELP_STEPS.len() { draw_help_step(HELP_STEPS[i], i, mut v) }
+                rule(mut v, "keys_rule")
+                v.text_box("keys", "⌘D dismiss  ·  ⌘↑↓ select  ·  ⌘N new task  ·  Esc close", .Fill, .Hug, text_style(mut v, small(), MUTED))
+            }
+        }
+    }
+}
+
+priv fn draw_help_step(step: HelpStep, ix: u64, mut v: ui.View<Msg>) {
+    let muted = text_style(mut v, small(), MUTED)
+    let tile = v.style(ui.Style { bg: ink(LIFTED), radius: RADIUS_CONTROL })
+    v.row_ix(ix, ui.Box { gap: S3, align: .Center }) { mut v =>
+        v.col("tile", ui.Box { w: .Fixed { pt: TILE }, h: .Fixed { pt: TILE }, style: tile, align: .Center, justify: .Center }) { mut v =>
+            v.text("number", "${ix + 1}", text_style(mut v, strong(), TEXT))
+        }
+        v.col("words", ui.Box { gap: S1 }) { mut v =>
+            v.text_box("title", step.title, .Fill, .Hug, text_style(mut v, strong(), TEXT))
+            v.text_box("body", step.words, .Fill, .Hug, muted)
+        }
+        if !step.keys.is_empty() { v.text("keys", step.keys, muted) }
+    }
+}

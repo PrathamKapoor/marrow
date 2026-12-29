@@ -24,13 +24,29 @@ pub const BLOOD_PRESSED: u32 = 0xB02629
 /// TEXT on BLOOD is under the 4.5 contrast that small text needs. White is over it.
 pub const ON_BLOOD: u32 = 0xFFFFFF
 pub const TINT: u32 = 0x28030B
+/// The left edge of the open row, which fades into TINT.
+pub const TINT_EDGE: u32 = 0x4A0E12
+/// The page a draft is read on. Solid, so the light behind it never reaches the words.
+pub const SHEET: u32 = 0x120D0E
+/// The rim of quiet buttons and of panels in front of the light.
+pub const RIM: u32 = 0x4A3D40
+pub const BLOOD_RIM: u32 = 0xEC6A66
 pub const CARET: u32 = 0xFF988A
 pub const SAGE: u32 = 0x7FA487
 /// Errors only. Amber, so an error never reads as the brand red.
 pub const AMBER: u32 = 0xF2A65A
 pub const AMBER_FILL: u32 = 0x3A2410
 
+/// How much of the light the rail hides. Quiet text on it keeps 4.5:1 over the brightest crimson.
+pub const RAIL_SCRIM: f32 = 0.88
+/// The light behind an open draft, so its edges don't pull the eye from the words.
+pub const LIGHT_READING: f32 = 0.4
+/// How much of the window the help card dims.
+pub const HELP_SCRIM: f32 = 0.6
+
 pub fn ink(rgb: u32) -> Option<ui.Color> { .Some(ui.Color.from_rgb(rgb, 1.0)) }
+/// Shows what lies behind. Leaving a button's colour out would give it the toolkit's own.
+pub fn no_ink() -> Option<ui.Color> { .Some(ui.Color.clear()) }
 
 // --- Space, in points ---
 
@@ -44,7 +60,13 @@ pub const S6: f32 = 32.0
 // --- Shape and size ---
 
 pub const RADIUS_BADGE: f32 = 4.0
-pub const RADIUS_CONTROL: f32 = 6.0
+pub const RADIUS_CONTROL: f32 = 8.0
+pub const RADIUS_PANEL: f32 = 14.0
+/// Between the sheet and the window's edges, where the light shows.
+pub const SHEET_GAP: f32 = 10.0
+pub const SHADOW_BLUR: f32 = 28.0
+pub const SHADOW_DY: f32 = 10.0
+pub const SHADOW_ALPHA: f32 = 0.5
 pub const BORDER: f32 = 1.0
 pub const DOT: f32 = 6.0
 pub const CONTROL_H: f32 = 36.0
@@ -74,28 +96,39 @@ pub const MODEL_W: f32 = 108.0
 pub const GO_W: f32 = 72.0
 /// Room for "Show source", so unfolding doesn't shift the line beside it.
 pub const SOURCE_W: f32 = 88.0
+/// The round button in the status strip.
+pub const HELP_BUTTON: f32 = 20.0
+pub const HELP_W: f32 = 440.0
 pub const RAIL_SHARE: f32 = 0.32
 pub const RAIL_MIN_W: f32 = 240.0
 pub const RAIL_MAX_W: f32 = 380.0
-pub const RAIL_ROW_H: f32 = 56.0
-pub const SELECTED_BAR_W: f32 = 3.0
+pub const RAIL_ROW_H: f32 = 60.0
+/// The square with the symbol of where a draft came from.
+pub const TILE: f32 = 32.0
+pub const SYMBOL: f32 = 14.0
 /// Keeps a line of prose readable in a wide window.
 pub const COLUMN_MAX_W: f32 = 680.0
-pub const EMPTY_MAX_W: f32 = 340.0
+/// Keeps the words of the new-task view on the dark part of the light.
+pub const EMPTY_MAX_W: f32 = 360.0
 pub const WINDOW_W: f32 = 1080.0
 pub const WINDOW_H: f32 = 720.0
 pub const WINDOW_MIN_W: f32 = 780.0
-pub const WINDOW_MIN_H: f32 = 560.0
+pub const WINDOW_MIN_H: f32 = 620.0
 
 // --- Type ---
 
 pub const TYPE_SMALL: f32 = 11.0
 pub const TYPE_BODY: f32 = 13.0
-pub const TYPE_TITLE: f32 = 15.0
+pub const TYPE_DRAFT: f32 = 14.0
+pub const TYPE_TITLE: f32 = 18.0
+pub const TYPE_HEAD: f32 = 30.0
 
 pub fn small() -> ui.Font { ui.Font.sized(TYPE_SMALL, ui.FACE_REGULAR) }
 pub fn badge_face() -> ui.Font { ui.Font.sized(TYPE_SMALL, ui.FACE_SEMIBOLD) }
 pub fn path_face() -> ui.Font { ui.Font.sized(TYPE_SMALL, ui.FACE_MONO) }
 pub fn body() -> ui.Font { ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR) }
 pub fn strong() -> ui.Font { ui.Font.sized(TYPE_BODY, ui.FACE_SEMIBOLD) }
+pub fn draft_face() -> ui.Font { ui.Font.sized(TYPE_DRAFT, ui.FACE_REGULAR) }
+pub fn draft_heading() -> ui.Font { ui.Font.sized(TYPE_DRAFT, ui.FACE_SEMIBOLD) }
+pub fn head_face() -> ui.Font { ui.Font.sized(TYPE_HEAD, ui.FACE_SEMIBOLD) }
 pub fn title_face() -> ui.Font { ui.Font.sized(TYPE_TITLE, ui.FACE_SEMIBOLD) }

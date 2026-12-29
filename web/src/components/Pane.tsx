@@ -54,7 +54,7 @@ function Trace({ item, marrow }: { item: Item; marrow: Marrow }) {
 function Languages({ item, artifact, marrow }: { item: Item; artifact: Artifact; marrow: Marrow }) {
   const { translating, changing, speaking } = marrow;
   return (
-    <div className="mt-4 flex items-center gap-4 max-sm:flex-wrap max-sm:gap-2">
+    <div data-tour="languages" className="mt-4 flex items-center gap-4 max-sm:flex-wrap max-sm:gap-2">
       <div role="group" aria-label="Language of the draft" className="flex min-w-0 flex-1 flex-wrap gap-0.5 max-sm:basis-full">
         {LANGUAGES.map((l) => {
           const on = translating ? translating === l.code : artifact.lang === l.code;
@@ -94,7 +94,7 @@ function Refine({ item, marrow }: { item: Item; marrow: Marrow }) {
   }
   return (
     <form className="shrink-0 px-8 pb-3 pt-1 max-sm:px-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-      <div className="flex items-center gap-1 rounded-control border border-control bg-canvas p-1 transition-colors focus-within:border-control-hover">
+      <div data-tour="refine" className="flex items-center gap-1 rounded-control border border-control bg-canvas p-1 transition-colors focus-within:border-control-hover">
         <input
           value={request}
           onChange={(e) => setRequest(e.target.value)}
@@ -121,7 +121,7 @@ const footer = "flex min-h-16 shrink-0 items-center gap-2 border-t border-line b
 
 function Decision({ item, marrow }: { item: Item; marrow: Marrow }) {
   return (
-    <div className={footer}>
+    <div data-tour="decide" className={footer}>
       <p className="line-clamp-1 min-w-0 flex-1 break-all font-mono text-small text-muted max-sm:basis-full" title={item.target}>{item.target}</p>
       <button type="button" disabled={marrow.changing} onClick={() => marrow.decide(item, false)} className="t-press h-10 rounded-control px-4 text-muted hover:bg-control hover:text-bone disabled:opacity-50 max-sm:flex-1">Skip</button>
       <button type="button" disabled={marrow.changing} onClick={() => marrow.decide(item, true)} className="t-press h-10 rounded-control bg-blood px-4 font-medium text-white hover:bg-blood-hover disabled:opacity-50 max-sm:flex-1">
@@ -138,7 +138,7 @@ function Outcome({ item, marrow }: { item: Item; marrow: Marrow }) {
   const text = status === "Skipped" ? "Nothing was written." : status === "Undone" ? "Put back in ~/Downloads." : status === "Left alone" ? "Nothing was moved." : `In the Mac app this ${kind === "draft" ? "writes" : "moves the file to"}`;
   const did = status === "Approved" || status === "Sorted";
   return (
-    <div className={`${footer} t-page`}>
+    <div data-tour="decide" className={`${footer} t-page`}>
       <p className="min-w-0 flex-1 text-small text-muted"><span className="mr-2 font-medium text-bone">{status}</span>{text} {did && <span className="break-all font-mono">{target}</span>}</p>
       {status === "Approved" && kind === "draft" && <button type="button" onClick={() => saveDraft(item)} className={action}><DownloadIcon />Download .md</button>}
       {status === "Sorted" && <button type="button" onClick={() => marrow.undo(item.id)} className={action}>Undo</button>}

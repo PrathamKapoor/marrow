@@ -356,12 +356,49 @@ test "nothing overflows or overlaps at any window size, with the worst data or n
         assert layout_problem(State { selected: .None, ..worst_state() }, size.0, size.1) == ""
         assert layout_problem(State { selected: .None, stage: .Reading, ..worst_state() }, size.0, size.1) == ""
         assert layout_problem(audit, size.0, size.1) == ""
+        assert layout_problem(State { help_open: true, ..worst_state() }, size.0, size.1) == ""
         assert layout_problem(State { settings: settings(true), loaded: true }, size.0, size.1) == ""
         assert layout_problem(State { settings: settings(true), problem: .Some("The queue can't be read") }, size.0, size.1) == ""
     }
 }
 
-priv fn root() -> ui.Id { ui.Id.root().child("root") }
+priv fn luminance(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+/// How bright the light is at its brightest inside `area`, once `cover` of CANVAS lies over it.
+priv fn brightest(light: Vec<u8>, area: ui.Rect, w: f32, h: f32, cover: f32) -> f32 {
+    let most: f32 = 0.0
+    let x_of = LIGHT_W.to_f32() / w
+    let y_of = LIGHT_H.to_f32() / h
+    for row in (area.y * y_of).to_u64()..std.num.min<u64>(((area.y + area.h) * y_of).to_u64(), LIGHT_H) {
+        for col in (area.x * x_of).to_u64()..std.num.min<u64>(((area.x + area.w) * x_of).to_u64(), LIGHT_W) {
+            let at = (row * LIGHT_W + col) * 4
+            most = std.num.max<f32>(most, luminance(ui.Color.srgb(light[at], light[at + 1], light[at + 2], 1.0)))
+        }
+    }
+    most * (1.0 - cover) + luminance(ui.Color.from_rgb(CANVAS, 1.0)) * cover
+}
+
+test "text in front of the light keeps a contrast of 4.5 at any window size" {
+    let light = light_pixels()
+    assert light.len() == LIGHT_W * LIGHT_H * 4
+    let text = luminance(ui.Color.from_rgb(TEXT, 1.0)) + 0.05
+    let muted = luminance(ui.Color.from_rgb(MUTED, 1.0)) + 0.05
+    let s = State { settings: settings(true), loaded: true }
+    for size in [(WINDOW_MIN_W, WINDOW_MIN_H), (WINDOW_W, WINDOW_H), (1800.0, 1100.0), (WINDOW_MIN_W, 1100.0), (1800.0, WINDOW_MIN_H)] {
+        let scene = ui.Scene.open<Msg>(64, size.0, size.1)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let panes = root().child("panes")
+        let .Some(words) = scene.rect_of(panes.child("pane").child("empty").child("words")) else { assert false; return }
+        assert text / (brightest(light, words, size.0, size.1, 0.0) + 0.05) >= 4.5
+        let .Some(rail) = scene.rect_of(panes.child("rail")) else { assert false; return }
+        assert muted / (brightest(light, rail, size.0, size.1, RAIL_SCRIM) + 0.05) >= 4.5
+    }
+    // The light is really there, so the checks above can fail.
+    assert brightest(light, ui.Rect.new(0.0, 0.0, WINDOW_W, WINDOW_H), WINDOW_W, WINDOW_H, 0.0) > 0.6
+}
+
+priv fn root() -> ui.Id { ui.Id.root().child("root").child("window") }
 
 /// Enough rows to scroll the rail, and the long draft open beside it.
 priv fn crowded_state() -> State {
@@ -376,7 +413,7 @@ test "the rail and the draft scroll on their own, and the header, Refine field a
     let scene = ui.Scene.open<Msg>(256, WINDOW_W, WINDOW_H)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-    let pane = root().child("panes").child("pane")
+    let pane = root().child("panes").child("pane").child("sheet")
     let queue = root().child("panes").child("rail").child("queue")
     let page = pane.child("draft3")
     let .Some(header) = scene.rect_of(pane.child("header")) else { assert false; return }
@@ -575,7 +612,7 @@ priv fn press_return(mut s: State, field: ui.Id, mods: ui.Mods) -> str {
 
 test "Return updates the draft, and Command Return approves only when none is waiting" {
     let s = worst_state()
-    let ask = root().child("panes").child("pane").child("ask").child("line").child("refine3")
+    let ask = root().child("panes").child("pane").child("sheet").child("ask").child("line").child("refine3")
     let send = "${std.text.show(Msg.Refine { id: 3 })};"
     assert press_return(mut s, ask, ui.Mods {}) == send
     assert press_return(mut s, ask, ui.Mods { cmd: true }) == send
@@ -587,7 +624,7 @@ test "Return updates the draft, and Command Return approves only when none is wa
 
 test "a move has nothing to refine" {
     let s = worst_state()
-    let pane = root().child("panes").child("pane")
+    let pane = root().child("panes").child("pane").child("sheet")
     for id in [3i64, 2i64] {
         s.selected = .Some(id)
         let scene = ui.Scene.open<Msg>(256, WINDOW_W, WINDOW_H)
@@ -595,4 +632,36 @@ test "a move has nothing to refine" {
         let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
         assert scene.rect_of(pane.child("ask")) is .Some(_) == (id == 3) && scene.rect_of(pane.child("dock")) is .Some(_)
     }
+}
+
+/// What the window is told when a key is pressed with nothing focused.
+priv fn press(mut scene: ui.Scene<Msg>, mut s: State, key: ui.KeyIn, mods: ui.Mods) -> str {
+    s.notice = .None
+    scene.input_with(mut s, .Key { key, mods }, draw, note)
+    (s.notice ?? "").clone()
+}
+
+test "the help card opens from the status strip, closes, and lets nothing through to the draft" {
+    let s = worst_state()
+    let scene = ui.Scene.open<Msg>(256, WINDOW_W, WINDOW_H)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let toggle = "${std.text.show(Msg.ToggleHelp)};"
+    let .Some(button) = scene.rect_of(root().child("status").child("help")) else { assert false; return }
+    assert click(mut scene, mut s, button.x + button.w / 2.0, button.y + button.h / 2.0) == toggle
+    assert press(mut scene, mut s, .Enter, ui.Mods { cmd: true }) == "${std.text.show(Msg.Approve { id: 3 })};"
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data") } { send(mut s, .ToggleHelp) }
+    }
+    assert s.help_open
+    // A new scene: this one keeps the shortcuts it was first drawn with.
+    let scene = ui.Scene.open<Msg>(256, WINDOW_W, WINDOW_H)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    // Approve and Dismiss must not act on a draft that can't be read.
+    assert press(mut scene, mut s, .Enter, ui.Mods { cmd: true }) == ""
+    assert press(mut scene, mut s, .Char { ch: 'd' }, ui.Mods { cmd: true }) == ""
+    assert press(mut scene, mut s, .Escape, ui.Mods {}) == toggle
+    // The card takes its own clicks, and anywhere outside it closes it.
+    assert click(mut scene, mut s, WINDOW_W / 2.0, WINDOW_H / 2.0) == ""
+    assert click(mut scene, mut s, 5.0, WINDOW_H - 5.0) == toggle
 }

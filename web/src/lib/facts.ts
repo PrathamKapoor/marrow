@@ -1,13 +1,13 @@
 import type { Tool } from "./steps";
 
-/** Figures shown on the page, each measured in this repository on 27 December 2026. Change them here and nowhere else.
+/** Figures shown on the page, each measured in this repository on 29 December 2026. Change them here and nowhere else.
     Latencies are in recorded.json, which `npm run record` writes. */
 export const REPO = "https://github.com/rushilshahapurkar-sys/marrow";
 
 /** `ls -l marrow` after `blood build`, in the decimal megabytes that macOS shows. */
 export const BINARY = "9.1 MB";
 /** `blood test` */
-const TESTS = "111";
+const TESTS = "113";
 /** `tools/check-sandbox.sh` */
 export const CHECKS = "10 of 10 checks";
 

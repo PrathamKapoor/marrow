@@ -44,7 +44,7 @@ export function Rail({ marrow }: { marrow: Marrow }) {
   ];
 
   return (
-    <aside aria-label="Your tasks" className="flex min-h-0 min-w-0 flex-col border-r border-line bg-canvas/60 max-lg:border-b max-lg:border-r-0">
+    <aside data-tour="capture" aria-label="Your tasks" className="flex min-h-0 min-w-0 flex-col border-r border-line bg-canvas/60 max-lg:border-b max-lg:border-r-0">
       <div className="space-y-2 p-3">
         <button type="button" onClick={() => marrow.select(null)} aria-pressed={!open} className={`t-press flex h-9 w-full items-center gap-3 rounded-control px-2 ${open ? "text-muted hover:bg-lifted hover:text-bone" : "bg-lifted text-bone"}`}><PlusIcon />New draft</button>
         <div role="tablist" aria-label="Queue and activity" className="relative grid grid-cols-2 rounded-control bg-surface p-1">
@@ -56,6 +56,7 @@ export function Rail({ marrow }: { marrow: Marrow }) {
               type="button"
               role="tab"
               id={`tab-${i}`}
+              data-tour={i === 1 ? "activity" : undefined}
               aria-selected={tab === i}
               aria-controls="rail-list"
               tabIndex={tab === i ? 0 : -1}

@@ -39,7 +39,7 @@ export function HeroRun() {
   }, [ready, choice]);
 
   return (
-    <section aria-label="A recorded run" className="flex h-[480px] w-full max-w-[480px] flex-col overflow-hidden rounded-[16px] border border-bone/15 bg-canvas/80 shadow-[0_32px_64px_-24px_#000] backdrop-blur-xl max-lg:mx-0">
+    <section aria-label="A recorded run" className="flex h-[480px] w-full max-w-[480px] flex-col overflow-hidden rounded-[16px] border border-bone/15 bg-canvas/95 shadow-[0_32px_64px_-16px_#0c0a0acc] max-lg:mx-0">
       <div className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-bone/10 px-4 text-small">
         <span className="flex min-w-0 items-center gap-2"><FileIcon className="text-muted" /><span className="truncate">society-circular.pdf</span></span>
         <span className="shrink-0 text-muted">Recorded run</span>

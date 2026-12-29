@@ -1,43 +1,54 @@
 # Marrow × Blood
 
-The window is for one job: read what Marrow prepared, see what approving changes on disk, decide, move on. It is used many times a day, mostly from the keyboard, so nothing animates and nothing decorates. There is no chat: Marrow shows a document, changes it when told how, and asks for permission.
+The window is for one job: read what Marrow prepared, see what approving changes on disk, decide, move on. It is used many times a day, mostly from the keyboard, so nothing animates, and decoration stays behind the words. There is no chat: Marrow shows a document, changes it when told how, and asks for permission.
 
 All values live in [`src/theme.blood`](src/theme.blood). Layout code uses the names, never a colour or size of its own.
 
 ## Colour
 
-Matte and warm. No gradients, glows, shadows or glass. The surfaces, tint and text colour are the colour values of [Leech](https://github.com/cyriltovena/leech), another Blood app. No Leech code is used.
+Matte and warm surfaces in front of one light. The surfaces, tint and text colour are the colour values of [Leech](https://github.com/cyriltovena/leech), another Blood app. No Leech code is used.
 
 | Token | Value | Use |
 | --- | --- | --- |
 | `CANVAS` | `#0B0809` | Window |
 | `SURFACE` / `LIFTED` | `#1A1416` / `#2A2123` | Fields, the tab tray, the unfolded source and the approval bar / the same under the pointer, and badges |
+| `SHEET` | `#120D0E` | The solid page a draft is read on, and the box a new task is typed in |
 | `HAIRLINE` | `#382C2E` | 1 pt borders and rules |
+| `RIM` / `BLOOD_RIM` | `#4A3D40` / `#EC6A66` | The edge of panels and quiet buttons / of `Approve` |
 | `BORDER_ACTIVE` | `#98515A` | A field with text in it |
 | `TEXT` / `MUTED` | `#F4EAE4` / `#A59D9A` | Content / everything about the content |
 | `CONTROL` / `CONTROL_HOVER` | `#332A2C` / `#453A3C` | Every button that isn't `Approve` |
-| `BLOOD`, `_HOVER`, `_PRESSED` | `#D9383A`, `#C92F32`, `#B02629` | `Approve`, the only solid red button. Also the selected row's 3 pt bar and the live dot |
+| `BLOOD`, `_HOVER`, `_PRESSED` | `#D9383A`, `#C92F32`, `#B02629` | `Approve`, the only solid red button. Also the live dot, and `_PRESSED` behind the open row's symbol |
 | `ON_BLOOD` | `#FFFFFF` | The `Approve` label. `TEXT` falls short of 4.5:1 there, and so would white on a lighter hover, so hover goes darker |
-| `TINT` | `#28030B` | Behind the selected row |
+| `TINT_EDGE` to `TINT` | `#4A0E12` to `#28030B` | Behind the open row, left to right |
 | `CARET` | `#FF988A` | Text caret |
 | `SAGE` | `#7FA487` | Done, written |
 | `AMBER` on `AMBER_FILL` | `#F2A65A` on `#3A2410` | Errors, always beside an `ERR` badge |
 
+## The light
+
+A crimson and bone arc on obsidian, the same one as on the website. [`src/light.blood`](src/light.blood) is the website's shader worked out once at launch, held still, and shown as an image behind the whole window.
+
+- It is bright only in the new-task view. Behind an open draft it drops to 40%, and only the 10 pt around the sheet shows.
+- Drafts, fields and the approval bar are on solid panels. The rail hides 88% of the light.
+- The only words straight on it are the new-task view's, on its dark side. A test measures both cases at five window sizes and fails under 4.5:1.
+- If the image can't be made, the window is plain obsidian and everything still works.
+
 ## Space, shape and type
 
 - Space: 4, 8, 12, 16, 24, 32.
-- Radius: 6 for fields and buttons, 4 for badges.
-- Type: the toolkit's sans at 15 for titles, 13 for content, 11 for details. Paths are monospace at 11.
+- Radius: 14 for panels, 8 for fields, buttons and rows, 4 for badges.
+- Type: the toolkit's sans at 30 for the new-task headline, 18 for draft titles, 14 for drafts, 13 for controls, 11 for details. Paths are monospace at 11.
 - The rail takes 32% of the width, between 240 and 380 pt. Draft lines stop at 680 pt.
-- The window opens at 1080 × 720 and goes no smaller than 780 × 560.
+- The window opens at 1080 × 720 and goes no smaller than 780 × 620.
 
 ## Layout
 
-1. **Rail.** `New task` and `Attach…`, which opens Finder's own picker, then the lists. `Queue` lists what waits, newest first, one title per row. `Activity` lists what was decided, latest first, with the path as the approval bar showed it. A dismissed draft says "Not written". A file move has an `Undo` button until it is undone. What Pulse brought in has a `PULSE` badge, and a captured recording a `VOICE` one. At the foot sit two small toggles: Pulse, and the model that drafts and refines (`105B` or `DeepSeek`). They are filled with `CONTROL` while on, never red.
+1. **Rail.** `New task` and `Attach…`, which opens Finder's own picker, then the lists. `Queue` lists what waits, newest first, one title per row, with a symbol and a word for where it came from. `Activity` lists what was decided, latest first, with the path as the approval bar showed it. A dismissed draft says "Not written". A file move has an `Undo` button until it is undone. What Pulse brought in says `PULSE`, and a captured recording `VOICE`. At the foot sit two small toggles: Pulse, and the model that drafts and refines (`105B` or `DeepSeek`). They are filled with `CONTROL` while on, never red.
 2. **Draft.** A header that never scrolls away: the title, one quiet line that names what worked on it (`Document AI · Sarvam 105B · Read-only`), what it was made from, folded to a line, and a row of languages (`EN` and ten Indian languages, only for drafts that become a file) with `Listen` at its end. Then the draft. With none open, this is where a new task is typed.
 3. **Refine.** One line and `Update`, right above the approval bar. It changes the open draft in place and keeps no conversation. A file move has none, because its paths can't be changed by asking.
 4. **Approval bar.** What approving does and the exact path, beside `Dismiss` and `Approve`. It never scrolls away, so nothing can be approved with its effect out of sight.
-5. **Status strip.** The count or the running step, then an error or the last result, then the shortcuts.
+5. **Status strip.** The count or the running step, then an error or the last result, then the shortcuts and a `?`. It opens the Quick Start card over a dimmed window. No shortcut reaches the draft behind the card, and `Esc`, `Close` or a click outside closes it.
 
 ## Behaviour
 

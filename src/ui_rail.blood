@@ -5,7 +5,9 @@ namespace marrow
 pub const MAX_TITLE: u64 = 160
 
 priv fn draw_rail(s: State, w: f32, mut v: ui.View<Msg>) {
-    v.col("rail", ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v =>
+    let scrim = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(CANVAS, RAIL_SCRIM)) })
+    v.col("rail", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: scrim }) { mut v =>
+        v.spacer("title_bar", .Fill, .Fixed { pt: TITLE_BAR_H })
         draw_new(mut v)
         let tray = v.style(ui.Style { bg: ink(SURFACE), radius: RADIUS_CONTROL })
         v.col("tabs_pad", ui.Box { pad: ui.Insets.xy(S3, S2) }) { mut v =>
@@ -30,7 +32,7 @@ priv fn draw_rail(s: State, w: f32, mut v: ui.View<Msg>) {
 }
 
 priv fn draw_new(mut v: ui.View<Msg>) {
-    let quiet_button = button_style(mut v, BUTTON_PAD_Y, CONTROL, CONTROL_HOVER, LIFTED, TEXT)
+    let quiet_button = button_style(mut v, BUTTON_PAD_Y, CONTROL, CONTROL_HOVER, LIFTED, TEXT, .Some(RIM))
     let tall = ui.Sizing.Fixed { pt: BUTTON_H }
     v.row("new", ui.Box { gap: S2, pad: ui.Insets { left: S3, top: S2, right: S3, bottom: 0.0, specified: true } }) { mut v =>
         v.button_box("new_task", "New task", .Fill, tall, quiet_button, .New)
@@ -62,18 +64,22 @@ priv fn rail_note(mut v: ui.View<Msg>, words: str) {
 }
 
 priv fn queue_row(card: Card, selected: bool, now: i64, w: f32, mut v: ui.View<Msg>) {
-    let face = v.style(ui.Style { bg: ink(if selected { TINT } else { CANVAS }), hover_bg: ink(if selected { TINT } else { SURFACE }) })
-    let bar = v.style(ui.Style { bg: ink(if selected { BLOOD } else { CANVAS }), inherit_hover: true, hover_bg: ink(if selected { BLOOD } else { SURFACE }) })
-    let title = text_style(mut v, if selected { strong() } else { body() }, TEXT)
+    let fade: Option<ui.Gradient> = if selected { .Some(ui.Gradient { from: ui.Color.from_rgb(TINT_EDGE, 1.0), to: ui.Color.from_rgb(TINT, 1.0) }) } else { .None }
+    let face = v.style(ui.Style { bg: if selected { ink(TINT) } else { no_ink() }, gradient: fade, inherit_hover: true, hover_bg: ink(if selected { TINT } else { SURFACE }), radius: RADIUS_CONTROL })
+    let tile = v.style(ui.Style { bg: ink(if selected { BLOOD_PRESSED } else { LIFTED }), radius: RADIUS_CONTROL })
+    let font = if selected { strong() } else { body() }
+    let title = text_style(mut v, font, TEXT)
     let muted = text_style(mut v, small(), MUTED)
-    v.row_at("row", card.id.to_u64(), ui.Box { h: .Fixed { pt: RAIL_ROW_H }, style: face }) { mut v =>
+    // The whole width takes the click. The rounded face inside it only shows it.
+    v.row_at("row", card.id.to_u64(), ui.Box { h: .Fixed { pt: RAIL_ROW_H }, pad: ui.Insets.xy(S2, S1 / 2.0) }) { mut v =>
         v.on_click(.Select { id: card.id })
-        v.rect("bar", ui.Box { w: .Fixed { pt: SELECTED_BAR_W }, h: .Fill, style: bar })
-        v.col("words", ui.Box { h: .Fill, gap: S1, justify: .Center, pad: ui.Insets.xy(S3, 0.0) }) { mut v =>
-            v.text("title", fit(mut v, clipped(card.title, MAX_TITLE), w - SELECTED_BAR_W - 2.0 * S3, if selected { strong() } else { body() }, 0), title)
-            v.row("meta", ui.Box { gap: S2, align: .Center }) { mut v =>
-                source_badge(mut v, card)
-                v.text("age", age(card.created_at, now), muted)
+        v.row("face", ui.Box { h: .Fill, style: face, gap: S3, align: .Center, pad: ui.Insets.xy(S2, 0.0) }) { mut v =>
+            v.col("tile", ui.Box { w: .Fixed { pt: TILE }, h: .Fixed { pt: TILE }, style: tile, align: .Center, justify: .Center }) { mut v =>
+                v.system_symbol("symbol", source_symbol(card), SYMBOL + S1, SYMBOL, 1, ui.IconTint.Color { color: ui.Color.from_rgb(if selected { ON_BLOOD } else { MUTED }, 1.0) })
+            }
+            v.col("words", ui.Box { gap: S1 }) { mut v =>
+                v.text("title", fit(mut v, clipped(card.title, MAX_TITLE), w - 4.0 * S2 - TILE - S3, font, 0), title)
+                v.text("meta", "${source_word(card)}  ·  ${age(card.created_at, now)}", muted)
             }
         }
     }

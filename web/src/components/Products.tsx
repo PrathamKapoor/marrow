@@ -5,16 +5,18 @@ import { PRODUCTS } from "@/lib/facts";
 import recorded from "@/lib/recorded.json";
 import { CALLS, type Tool } from "@/lib/steps";
 import { LANGUAGES, proseLines, type LangCode } from "@/lib/text";
-import { PlayIcon, StopIcon } from "./icons";
+import { FileIcon, PlayIcon, StopIcon } from "./icons";
+import { Light } from "./Light";
 import { Reveal } from "./Reveal";
 
 const ROUTES = { auto: "Marrow sorts it, and you can undo that", review: "It waits for you", snooze: "Marrow leaves it alone" };
 const ODDS = [["chore", "A chore"], ["review", "Needs you"], ["ignore", "Leave it"]] as const;
 
-/** Plays one sound at a time. `playing` is the address of the sound, so any button can tell whether it is its own. */
+/** Plays one sound at a time. `playing` is the address of the sound, so any button can tell whether it is its own. `heard` runs from 0 to 1. */
 function usePlayer() {
   const audio = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState("");
+  const [heard, setHeard] = useState(0);
   useEffect(() => () => audio.current?.pause(), []);
   function toggle(src: string) {
     audio.current?.pause();
@@ -22,11 +24,13 @@ function usePlayer() {
     const next = new Audio(src);
     const over = () => { if (audio.current === next) setPlaying(""); };
     next.onended = over;
+    next.ontimeupdate = () => { if (audio.current === next) setHeard(next.currentTime / next.duration || 0); };
     audio.current = next;
     setPlaying(src);
+    setHeard(0);
     next.play().catch(over);
   }
-  return { playing, toggle };
+  return { playing, heard, toggle };
 }
 
 /** The light on a card's border follows the pointer across the whole grid. */
@@ -49,27 +53,26 @@ function Card({ name, span, delay = 0, children }: { name: Tool; span: string; d
           <p className="shrink-0 text-right" title={`Median of ${runs} calls`}><span className="font-display text-heading font-semibold tabular-nums">{median.toLocaleString("en-IN")}</span> <span className="text-small text-muted">ms</span></p>
         </div>
         <p className="mt-1 text-pretty text-muted">{PRODUCTS[name]}</p>
-        {children && <div className="mt-6">{children}</div>}
-        <p className="mt-auto flex flex-wrap gap-x-4 pt-6 font-mono text-[12px] text-muted"><span>{path}</span>{model && <span>{model}</span>}</p>
+        {children && <div className="mt-auto pt-6">{children}</div>}
+        <p className="flex flex-wrap gap-x-4 pt-6 font-mono text-[12px] text-muted"><span>{path}</span>{model && <span>{model}</span>}</p>
       </article>
     </Reveal>
   );
 }
 
 const step = (tool: Tool) => recorded.run.steps.find((s) => s.tool === tool)!;
-const WROTE = proseLines(recorded.run.body).find((l) => l.kind === "item")!.text;
-/** What this product made in the recorded run at the top of the page. */
-const Result = ({ children }: { children: React.ReactNode }) => <p className="text-pretty text-title">{children}</p>;
+const WROTE = proseLines(recorded.run.body).filter((l) => l.kind === "item").slice(0, 4);
+/** The middle row shows what each product made in the recorded run at the top of the page. */
+const FIGURE = "h-48 overflow-hidden rounded-panel";
 
 export function Products() {
   const [lang, setLang] = useState<LangCode>("hi-IN");
   const [picked, setPicked] = useState(0);
-  const { playing, toggle } = usePlayer();
+  const { playing, heard, toggle } = usePlayer();
   const language = LANGUAGES.find((l) => l.code === lang)!;
   const voice = `/voices/${lang}.m4a`;
   const memo = "/voice-memo.m4a";
   const file = recorded.files[picked];
-  const button = "t-press flex h-10 items-center gap-2 rounded-control bg-control px-4 hover:bg-control-hover";
 
   return (
     <section aria-labelledby="products-title" className="mx-auto max-w-[1360px] px-6 pb-32 pt-32 max-sm:px-4 max-sm:py-20">
@@ -80,12 +83,12 @@ export function Products() {
 
       <div onPointerMove={light} className="group/grid mt-10 grid grid-cols-12 gap-4">
         <Card name="Translate" span="col-span-7 max-lg:col-span-12">
-          <div className="flex min-h-32 items-center max-sm:min-h-40">
-            <p key={lang} lang={lang} className="t-page text-pretty text-[28px] font-medium leading-10 max-sm:text-title">{recorded.lines[lang]}</p>
+          <div className="flex min-h-44 items-center">
+            <p key={lang} lang={lang} className="t-page text-pretty text-[36px] font-medium leading-[52px] max-sm:text-[24px] max-sm:leading-9">{recorded.lines[lang]}</p>
           </div>
-          <div role="group" aria-label="Language" className="mt-6 flex flex-wrap gap-1">
+          <div role="group" aria-label="Language" className="-mx-2.5 mt-6 flex flex-wrap">
             {LANGUAGES.map((l) => (
-              <button key={l.code} type="button" aria-pressed={l.code === lang} aria-label={l.name} onClick={() => setLang(l.code)} className={`t-press h-9 rounded-control px-3 ${l.code === lang ? "bg-control text-bone" : "text-muted hover:bg-control/60 hover:text-bone"}`}>
+              <button key={l.code} type="button" aria-pressed={l.code === lang} aria-label={l.name} onClick={() => setLang(l.code)} className={`t-press h-9 rounded-control px-2.5 ${l.code === lang ? "bg-control text-bone" : "text-muted hover:bg-control/60 hover:text-bone"}`}>
                 <span lang={l.code}>{l.own}</span>
               </button>
             ))}
@@ -94,14 +97,31 @@ export function Products() {
 
         <Card name="Bulbul" span="col-span-5 max-lg:col-span-12" delay={0.08}>
           <p key={lang} lang={lang} className="t-page truncate py-3 font-display text-[88px] font-semibold leading-[120px] max-sm:text-[64px] max-sm:leading-[88px]">{language.own}</p>
-          <button type="button" onClick={() => toggle(voice)} className={`${button} mt-4 w-full justify-center`}>
-            {playing === voice ? <StopIcon /> : <PlayIcon />}{playing === voice ? "Stop" : `Listen in ${language.name}`}
-          </button>
+          <div className="relative isolate -mx-[23px] grid h-32 place-items-center overflow-hidden max-sm:-mx-[15px]">
+            <Light center={[-2.1, -8.88]} radius={9} width={0.8} silk={0.45} speed={playing === voice ? 8 : 1} className="mask-y-from-75%" />
+            <button type="button" onClick={() => toggle(voice)} className="t-press flex h-12 min-w-48 items-center justify-center gap-2 rounded-control bg-canvas px-6 hover:bg-lifted">
+              {playing === voice ? <StopIcon /> : <PlayIcon />}{playing === voice ? "Stop" : `Listen in ${language.name}`}
+            </button>
+          </div>
         </Card>
 
-        <Card name="Sarvam 105B" span="col-span-4 max-lg:col-span-6 max-md:col-span-12"><Result>{WROTE}</Result></Card>
-        <Card name="Document AI" span="col-span-4 max-lg:col-span-6 max-md:col-span-12" delay={0.08}><Result>{step("Document AI").words} from a one-page PDF</Result></Card>
-        <Card name="Token Factory" span="col-span-4 max-lg:col-span-12" delay={0.16}><Result>{recorded.run.title}</Result></Card>
+        <Card name="Sarvam 105B" span="col-span-4 max-lg:col-span-6 max-md:col-span-12">
+          <ol className={`${FIGURE} fade-end space-y-2`}>
+            {WROTE.map((l) => <li key={l.text} className="flex gap-3"><span className="w-4 shrink-0 tabular-nums text-muted">{"marker" in l && l.marker}</span><span className="line-clamp-2">{l.text}</span></li>)}
+          </ol>
+        </Card>
+        <Card name="Document AI" span="col-span-4 max-lg:col-span-6 max-md:col-span-12" delay={0.08}>
+          <div className={`${FIGURE} relative bg-lifted`}>
+            <img src="/circular-page.webp" alt="The sample circular, a one-page PDF" width={960} height={667} loading="lazy" className="absolute left-8 top-6 w-[112%] max-w-none -rotate-3 rounded-badge bg-bone shadow-[0_16px_32px_-8px_#0c0a0a]" />
+            <p className="absolute bottom-3 left-3 rounded-control bg-canvas px-3 py-1.5 text-small">{step("Document AI").words}</p>
+          </div>
+        </Card>
+        <Card name="Token Factory" span="col-span-4 max-lg:col-span-12" delay={0.16}>
+          <div className={`${FIGURE} flex flex-col justify-center gap-4 border border-line bg-canvas px-5`}>
+            <p className="flex items-center gap-2 font-mono text-small text-muted"><FileIcon />{recorded.run.steps[0].input}</p>
+            <p className="border-l-2 border-blood pl-4 text-pretty text-title font-medium">{recorded.run.title}</p>
+          </div>
+        </Card>
 
         <Card name="Prism" span="col-span-5 max-lg:col-span-12">
           <div role="group" aria-label="File" className="space-y-1">
@@ -124,8 +144,8 @@ export function Products() {
         <Card name="Saaras" span="col-span-7 max-lg:col-span-12" delay={0.08}>
           <div className="flex items-center gap-4">
             <button type="button" aria-label={playing === memo ? "Stop the memo" : "Play the memo"} onClick={() => toggle(memo)} className="t-press grid size-12 shrink-0 place-items-center rounded-full bg-control hover:bg-control-hover">{playing === memo ? <StopIcon /> : <PlayIcon />}</button>
-            <span aria-hidden="true" className="flex h-16 min-w-0 flex-1 items-center gap-[3px]">
-              {recorded.memo.bars.map((bar, i) => <i key={i} className={`min-w-0 flex-1 rounded-full transition-colors duration-300 ${playing === memo ? "bg-bone" : "bg-dash"}`} style={{ height: `${Math.max(6, bar * 100)}%` }} />)}
+            <span aria-hidden="true" className="flex h-28 min-w-0 flex-1 items-center gap-[3px]">
+              {recorded.memo.bars.map((bar, i) => <i key={i} className={`min-w-0 flex-1 rounded-full transition-colors duration-300 ${playing === memo && i <= heard * recorded.memo.bars.length ? "bg-bone" : "bg-dash"}`} style={{ height: `${Math.max(6, bar * 100)}%` }} />)}
             </span>
           </div>
           <blockquote className="mt-6 text-pretty text-title">{recorded.memo.text}</blockquote>

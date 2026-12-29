@@ -4,6 +4,7 @@ import { Exploded } from "@lucasmarkes/hairline/react";
 import { useReducedMotion } from "motion/react";
 import { useEffect, useState } from "react";
 import { CHECKS, REPO } from "@/lib/facts";
+import { Light } from "./Light";
 import { Reveal } from "./Reveal";
 
 /* What Blood 0.0.20 printed on 27 December 2026 when each function was added to a copy of the app and checked.
@@ -87,14 +88,18 @@ export function Sandbox() {
         </div>
 
         <div className="flex min-w-0 flex-col">
-          <div className="figure mx-auto flex w-full max-w-[440px] flex-1 flex-col justify-center p-6">
+          <div className="relative isolate flex flex-1 flex-col justify-center overflow-hidden bg-canvas">
+          {/* The light sweeps in when the compiler refuses. */}
+          <Light center={[-1.75, 1.62]} radius={1.52} width={0.72} className={`transition-transform duration-1000 ease-out-smooth motion-reduce:transition-none ${phase === "done" && it.refused ? "" : "translate-x-[22%] translate-y-[18%]"}`} />
+          <div className="figure mx-auto w-full max-w-[440px] p-6">
             <div className="-translate-y-6 lg:scale-140">
               <Exploded play={!still} intensity={1.4} label="Four layers of the app, one above the other" onRead={(text) => setLayer(/^0[1-4]/.test(text) ? LAYERS.length - Number(text[1]) : null)} />
             </div>
           </div>
+          </div>
           <ol className="border-t border-line p-3">
             {LAYERS.map((l, i) => (
-              <li key={l.name} className={`flex min-h-10 items-center gap-4 rounded-control px-3 transition-colors ${lit === i ? "bg-control" : ""}`}>
+              <li key={l.name} className={`flex min-h-10 items-center gap-4 py-1.5 rounded-control px-3 transition-colors ${lit === i ? "bg-control" : ""}`}>
                 <span aria-hidden="true" className={`size-1.5 rounded-full transition-colors ${lit === i ? "bg-blood" : "bg-dash"}`} />
                 <span className="w-20 shrink-0 font-medium">{l.name}</span>
                 <span className="flex-1 text-small text-muted">{l.job}</span>

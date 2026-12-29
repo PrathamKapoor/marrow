@@ -1,8 +1,65 @@
+![Marrow](assets/banner.png)
+
 # marrow
 
-A minimal native macOS agent built in [Blood](https://github.com/anomalyco/blood) (`0.0.20`) for the **Sarvam Year-End Hackathon (Dec 25–30, 2026 — Resolution 05: Stop Procrastinating)**.
+<!-- TODO before submitting: put the live address in place of "coming soon". -->
+**Live preview:** _coming soon_ · **Demo video:** [71 seconds, with sound](assets/marrow-demo.mp4) · **Launch video:** [17 seconds, with sound](assets/marrow-launch.mp4)
 
-Procrastination is an activation-energy problem, not a to-do list problem. `marrow` takes a dreaded task, does the first 80% (drafts the Markdown reply/document or plans a safe local file move), and holds it in a local review queue until you approve or skip it—logging an undo record before anything touches disk.
+A minimal native macOS agent built in [Blood](https://github.com/anomalyco/blood) (`0.0.20`) for the **Sarvam Year-End Hackathon (Dec 25–30, 2026, Resolution 05: Stop Procrastinating)**.
+
+Procrastination is an activation-energy problem, not a to-do list problem. `marrow` takes a dreaded task and does the first 80%: it drafts the reply or document, or plans a local file move. The result waits in a review queue until you approve or dismiss it. The one exception is Pulse, which is off until you turn it on: it files chores it is at least 90% sure about, and each of those moves can be undone.
+
+![A checklist Marrow drafted from a circular, waiting for approval](assets/draft.webp)
+
+## What it does
+
+- **Capture:** type a task, or use `Attach…` to pick a PDF, photo or voice memo in Finder. Marrow reads it and drafts the first 80%.
+- **Refine in place:** there is no chat thread. Type "shorter" or "more formal" and the open draft changes where it is.
+- **10 Indian languages, read aloud:** switch the draft's language, then press `Listen`.
+- **Approve or undo:** the approval bar shows the exact file Marrow will write. Drafts are saved only when you approve, and file moves can be undone in Activity.
+- **Pulse:** when it is on, it watches a folder, sorts the obvious chores and queues the rest.
+- **Quick Start card:** the `?` in the bottom right corner shows the four steps and the shortcuts.
+
+![A new task in the Mac app, in front of the crimson and bone light](assets/new-task.webp)
+
+## Try it in a minute
+
+You need an Apple Silicon Mac with macOS 15 or later and Blood `0.0.20`. The sample queue needs no API key.
+
+```sh
+blood build
+bash examples/seed-demo.sh
+MARROW_HOME="$HOME/Marrow Demo" ./marrow ui
+```
+
+[`examples/seed-demo.sh`](examples/seed-demo.sh) makes a separate queue in `~/Marrow Demo`, so it never touches drafts you already have. It holds three items: a checklist from a [sample circular](examples/society-circular.txt), a bill reminder that is already in Hindi too, and a file move. Approve the move, then undo it in Activity.
+
+Drafting, refining, other languages and `Listen` call Sarvam, so they need `SARVAM_API_KEY`.
+
+Check the claims below:
+
+```sh
+blood test                    # 113 tests, all offline
+bash tools/check-sandbox.sh   # 10 checks that only the executor can write drafts or move files
+```
+
+## Live preview in the browser
+
+[`web/`](web) is the landing page with a working copy of the workspace, for anyone without a Mac. It calls the same seven Sarvam products from its own server, so the key never reaches the browser.
+
+- A **4-step tour** opens on the first visit: capture, refine, languages and voice, approve. `Tour` in the top bar replays it, and `Skip` or `Esc` closes it.
+- Start from the samples, or bring your own file of up to 4 MB, or record a voice memo.
+- A browser can't write to your disk, so an approved draft is a `.md` download. Sorted files are only shown as moved.
+- Requests are limited for each visitor.
+
+To run it yourself (Node 24):
+
+```sh
+cd web
+npm install
+export SARVAM_API_KEY="your-key"
+npm run dev
+```
 
 ## Sarvam AI Products Used (7 Live Integrations)
 
@@ -77,6 +134,7 @@ Type a task, add a PDF, an image or a voice memo with `Attach…` if there is on
 - **Pulse** starts off. Its toggle watches `~/Downloads`, or the folder in `MARROW_PULSE_DIR`, until you close the window.
 - **Refine** changes the open draft from a short instruction, such as "shorten this", before you approve it.
 - **Model** switches drafting and refining between Sarvam 105B and the Token Factory model.
+- **?** opens a Quick Start card with the four steps and the shortcuts. `Esc` closes it.
 - **EN HI MR TA TE KN ML BN GU PA OR** translates the open draft. `Approve` writes the language on screen.
 - **Listen** reads the open draft aloud in the language on screen. It turns into `Stop` while it plays.
 - **Voice memos** (`.wav`, `.mp3`, `.m4a`) work wherever a PDF does. One that lands in the Pulse folder is transcribed, drafted and queued for review.
@@ -158,10 +216,17 @@ src/
   ui.blood               Window, status strip and the workers
   ui_rail.blood          New task, Queue and Activity lists, and the toggles
   ui_pane.blood          Open draft, Refine field and approval bar
+  ui_help.blood          Quick Start card behind the ? button
+  light.blood            The crimson and bone light behind the window
   errors.blood           Closed AppError enum
   *_tests.blood          Offline unit and integration tests
 tools/
   check-sandbox.sh       Compile-failure proof for drafter, Pulse and client isolation
+examples/
+  seed-demo.sh           Fills a separate demo queue, offline
+  *.txt                  Sample circular and bill, both made up
+assets/                  Banner, screenshots, demo and launch videos
+web/                     Landing page and browser preview (Next.js)
 ```
 
 ## Hackathon Status
@@ -169,4 +234,5 @@ tools/
 - **Day 1 (Done):** Headless CLI vertical slice, `bsqlite` queue + `undo_log`, hardened Sarvam 105B client, compile-time `needs` sandbox, offline test suite, Sarvam Document AI extraction through `capture --file`, and the native `pkg/ui` macOS window.
 - **Day 2 (Done):** Pulse folder watcher with the Sarvam Prism gate and Undo, Sarvam Translate in ten Indian languages, and Sarvam Token Factory for quick titles and fast drafting.
 - **Day 3 (Done):** Sarvam Bulbul reads drafts aloud in English and ten Indian languages, and Sarvam Saaras turns voice memos into drafts in Capture and Pulse.
-- **Days 4–5:** Safety-gate proof tests, and demo.
+- **Day 4 (Done):** Document-first window with Refine in place, a Finder picker for files, and the browser preview.
+- **Day 5 (Done):** The crimson and bone look in the app and on the page, the Quick Start card, the 4-step browser tour, a demo queue in one command, and the launch video.

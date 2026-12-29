@@ -1,11 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Composer } from "./Composer";
 import { FileIcon } from "./icons";
+import { Light } from "./Light";
 import { Pane } from "./Pane";
 import { Rail } from "./Rail";
+import { APPROVE_STEP, markTourSeen, Tour, TOUR_EVENT, tourSeen } from "./Tour";
 import { useMarrow } from "./useMarrow";
+
+/** How long a first-time visitor looks at the workspace before the tour opens. Scrolling past it doesn't count. */
+const TOUR_DELAY_MS = 600;
 
 export function Workspace() {
   const marrow = useMarrow();
@@ -16,10 +21,39 @@ export function Workspace() {
   const depth = useRef(0);
   const panel = useRef<HTMLDivElement>(null);
 
+  /** The open step of the tour, or null. */
+  const [step, setStep] = useState<number | null>(null);
+  function tour(to: number) {
+    // Every step points at a real draft, even after the last one was decided.
+    marrow.openSome();
+    setStep(to);
+  }
+  const startTour = useRef(() => {});
+  const untouched = useRef(true);
+  useEffect(() => {
+    startTour.current = () => { markTourSeen(); tour(0); };
+    untouched.current = !marrow.items.length && !file && step === null;
+  });
+  const closeTour = useCallback(() => {
+    setStep(null);
+    panel.current?.focus({ preventScroll: true });
+  }, []);
+  useEffect(() => {
+    const onTour = () => startTour.current();
+    addEventListener(TOUR_EVENT, onTour);
+    let timer: ReturnType<typeof setTimeout>;
+    const seen = new IntersectionObserver(([entry]) => {
+      clearTimeout(timer);
+      if (entry.isIntersecting) timer = setTimeout(() => { if (untouched.current && !tourSeen()) startTour.current(); }, TOUR_DELAY_MS);
+    }, { rootMargin: "-40% 0px" });
+    seen.observe(panel.current!);
+    return () => { removeEventListener(TOUR_EVENT, onTour); clearTimeout(timer); seen.disconnect(); };
+  }, []);
+
   const approve = useRef<() => boolean>(() => false);
   useEffect(() => {
     approve.current = () => {
-      if (!open || open.status !== "waiting" || changing) return false;
+      if (!open || open.status !== "waiting" || changing || (step !== null && step !== APPROVE_STEP)) return false;
       marrow.decide(open, true);
       return true;
     };
@@ -39,9 +73,13 @@ export function Workspace() {
   return (
     <section id="agent" aria-labelledby="agent-title" className="mx-auto max-w-[1360px] scroll-mt-6 px-6 pt-24 max-sm:px-4 max-sm:pt-16">
       <h2 id="agent-title" className="max-w-[14em] text-balance font-display text-display font-semibold">Hand it the thing you keep avoiding</h2>
+      <div className="relative isolate mt-10 overflow-hidden rounded-[24px] p-10 max-lg:p-5 max-sm:-mx-4 max-sm:rounded-none max-sm:px-3 max-sm:py-8">
+      <Light center={[-1.05, -1.1]} radius={1.35} width={1.15} />
       <div
         ref={panel}
-        className="relative mt-10 grid h-[min(800px,calc(100svh-48px))] min-h-[600px] scroll-mt-6 grid-cols-[296px_minmax(0,1fr)] overflow-hidden rounded-[16px] border border-line bg-surface shadow-[0_40px_80px_-40px_#000] max-lg:h-auto max-lg:grid-cols-1"
+        data-tour-panel
+        tabIndex={-1}
+        className="relative grid h-[min(800px,calc(100svh-128px))] min-h-[600px] scroll-mt-6 grid-cols-[296px_minmax(0,1fr)] overflow-hidden rounded-[16px] border border-line bg-surface outline-none shadow-[0_32px_64px_-16px_#0c0a0acc] max-lg:h-auto max-lg:grid-cols-1"
         onDragEnter={(e) => { e.preventDefault(); depth.current += 1; setOver(true); }}
         onDragLeave={() => { depth.current -= 1; if (!depth.current) setOver(false); }}
         onDragOver={(e) => e.preventDefault()}
@@ -62,6 +100,8 @@ export function Workspace() {
           <p className="flex items-center gap-3 text-title"><span className="t-drop-icon"><FileIcon /></span>Let go to hand it over</p>
         </div>
       </div>
+      </div>
+      {step !== null && <Tour step={step} setStep={tour} close={closeTour} />}
       <p className="mt-4 max-w-[60em] text-pretty text-small text-muted">
         Files and recordings go to Sarvam to be read. This page doesn&rsquo;t store them, and closing it clears everything. It runs the Mac app&rsquo;s prompts and models from a web server, so it can&rsquo;t touch the files on your computer. The samples are made up.
       </p>

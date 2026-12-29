@@ -106,6 +106,12 @@ priv fn show_window(mut state: State, jobs: std.sync.Channel<Work>, events: std.
         { mut s, move msg, mut cmds => update(mut s, move msg, mut cmds, jobs, events, stops) },
     ) {
         if !opened && !runner.is_open(ui.app.MAIN) { return OPEN_FAILED }
+        if !opened {
+            let light = ui.ImageId.none()
+            let _ = runner.with_window(ui.app.MAIN) { mut window => light = window.upload_image(light_pixels(), LIGHT_W, LIGHT_H) }
+            state.light = light
+            runner.invalidate(ui.app.MAIN)
+        }
         opened = true
     }
     if opened { 0 } else { OPEN_FAILED }
@@ -115,29 +121,53 @@ priv fn show_window(mut state: State, jobs: std.sync.Channel<Work>, events: std.
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: ink(CANVAS) })
-    v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        if s.selected is .Some(id) {
-            v.key(.Enter, ui.Mods { cmd: true }, .Approve { id })
-            v.key(.Char { ch: 'd' }, ui.Mods { cmd: true }, .Skip { id })
+    v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        if !s.light.is_none() {
+            let dim = v.style(ui.Style { opacity: if s.selected is .Some(_) { LIGHT_READING } else { 1.0 } })
+            v.image_styled("light", ui.Size { w: v.width(), h: v.height() }, s.light, dim)
         }
-        v.key(.Down, ui.Mods { cmd: true }, .Step { down: true })
-        v.key(.Up, ui.Mods { cmd: true }, .Step { down: false })
-        v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .New)
-        v.spacer("title_bar", .Fill, .Fixed { pt: TITLE_BAR_H })
-        // Side by side, never one inside the other, so each scrolls under the pointer on its own.
-        v.row("panes", ui.Box { h: .Fill }) { mut v =>
-            let rail_w = std.num.clamp(v.width() * RAIL_SHARE, RAIL_MIN_W, RAIL_MAX_W)
-            draw_rail(s, rail_w, mut v)
-            v.rect("divider", ui.Box { w: .Fixed { pt: BORDER }, h: .Fill, style: v.style(ui.Style { bg: ink(HAIRLINE) }) })
-            draw_pane(s, v.width() - rail_w - BORDER, mut v)
-        }
-        rule(mut v, "bottom_rule")
-        draw_status(s, mut v)
+        v.col("window", ui.Box { h: .Fill }) { mut v => draw_window(s, mut v) }
+        if s.help_open { draw_help(mut v) }
     }
 }
 
+priv fn draw_window(s: State, mut v: ui.View<Msg>) {
+    if s.selected is .Some(id) {
+        v.key(.Enter, ui.Mods { cmd: true }, .Approve { id })
+        v.key(.Char { ch: 'd' }, ui.Mods { cmd: true }, .Skip { id })
+    }
+    v.key(.Down, ui.Mods { cmd: true }, .Step { down: true })
+    v.key(.Up, ui.Mods { cmd: true }, .Step { down: false })
+    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .New)
+    // Side by side, never one inside the other, so each scrolls under the pointer on its own.
+    v.row("panes", ui.Box { h: .Fill }) { mut v =>
+        let rail_w = rail_width(v.width())
+        draw_rail(s, rail_w, mut v)
+        v.rect("divider", ui.Box { w: .Fixed { pt: BORDER }, h: .Fill, style: v.style(ui.Style { bg: ink(HAIRLINE) }) })
+        draw_pane(s, v.width() - rail_w - BORDER, mut v)
+    }
+    rule(mut v, "bottom_rule")
+    draw_status(s, mut v)
+}
+
+pub fn rail_width(window_w: f32) -> f32 { std.num.clamp(window_w * RAIL_SHARE, RAIL_MIN_W, RAIL_MAX_W) }
+
+/// A solid box in front of the light, for anything that is read or typed.
+priv fn panel_style(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: ink(SHEET)
+        border: ink(RIM)
+        border_w: BORDER
+        radius: RADIUS_PANEL
+        clip_children: true
+        shadow_blur: SHADOW_BLUR
+        shadow_dy: SHADOW_DY
+        shadow_alpha: SHADOW_ALPHA
+    })
+}
+
 /// Where a new task is typed.
-pub fn prompt_field() -> ui.Id { ui.Id.root().child("root").child("panes").child("pane").child("ask").child("line").child("prompt") }
+pub fn prompt_field() -> ui.Id { ui.Id.root().child("root").child("window").child("panes").child("pane").child("ask").child("line").child("prompt") }
 
 priv fn rule(mut v: ui.View<Msg>, key: str) {
     v.rect(key, ui.Box { h: .Fixed { pt: BORDER }, style: v.style(ui.Style { bg: ink(HAIRLINE) }) })
@@ -163,8 +193,10 @@ priv fn field_style(mut v: ui.View<Msg>, value: str) -> ui.StyleId {
     })
 }
 
-priv fn button_style(mut v: ui.View<Msg>, pad_y: f32, fill: u32, hover: u32, pressed: u32, color: u32) -> ui.StyleId {
+priv fn button_style(mut v: ui.View<Msg>, pad_y: f32, fill: u32, hover: u32, pressed: u32, color: u32, rim: Option<u32> = .None) -> ui.StyleId {
     v.style(ui.Style {
+        border: if rim is .Some(line) { ink(line) } else { no_ink() }
+        border_w: if rim is .Some(_) { BORDER } else { 0.0 }
         bg: ink(fill)
         hover_bg: ink(hover)
         pressed_bg: ink(pressed)
@@ -212,7 +244,7 @@ pub fn elided(text: str, count: u64, keep: u64, keep_end: u64) -> str {
 /// A small text button, filled while it is on.
 priv fn chip_style(mut v: ui.View<Msg>, on: bool, pad: f32 = S2) -> ui.StyleId {
     v.style(ui.Style {
-        bg: ink(if on { CONTROL } else { CANVAS })
+        bg: if on { ink(CONTROL) } else { no_ink() }
         hover_bg: ink(if on { CONTROL_HOVER } else { LIFTED })
         pressed_bg: ink(CONTROL)
         color: ink(if on { TEXT } else { MUTED })
@@ -231,10 +263,18 @@ priv fn badge(mut v: ui.View<Msg>, label: str, fill: u32, color: u32) {
 }
 
 /// Who brought it in: Pulse, or the person with a file or a prompt.
-priv fn source_badge(mut v: ui.View<Msg>, card: Card) { badge(mut v, source_word(card), LIFTED, MUTED) }
-
 priv fn source_word(card: Card) -> str {
     if card.from_pulse { "PULSE" } else if audio_type(card.file_name) is .Some(_) { "VOICE" } else if card.from_file { "PDF" } else { "PROMPT" }
+}
+
+/// The SF Symbol of the same source, for the rail.
+priv fn source_symbol(card: Card) -> str {
+    match source_word(card) {
+        "PULSE" => "bolt.fill"
+        "VOICE" => "waveform"
+        "PDF" => "doc.text"
+        _ => "text.alignleft"
+    }
 }
 
 priv fn stage_line(s: State, job: Job) -> str {
@@ -245,7 +285,7 @@ priv fn draw_status(s: State, mut v: ui.View<Msg>) {
     let muted = text_style(mut v, small(), MUTED)
     let error = text_style(mut v, small(), AMBER)
     let safe = text_style(mut v, small(), SAGE)
-    v.row("status", ui.Box { min_h: STATUS_H, gap: S3, align: .Center, pad: ui.Insets.xy(S4, S1) }) { mut v =>
+    v.row("status", ui.Box { style: v.style(ui.Style { bg: ink(CANVAS) }), min_h: STATUS_H, gap: S3, align: .Center, pad: ui.Insets.xy(S4, S1) }) { mut v =>
         if s.job is .Some(job) {
             v.rect("dot", ui.Box { w: .Fixed { pt: DOT }, h: .Fixed { pt: DOT }, style: v.style(ui.Style { bg: ink(BLOOD), corners: .Circle }) })
             v.text("stage", stage_line(s, job), text_style(mut v, small(), TEXT))
@@ -256,5 +296,6 @@ priv fn draw_status(s: State, mut v: ui.View<Msg>) {
         } else { v.text_box("notice", s.notice ?? "", .Fill, .Hug, safe) }
         if s.selected is .Some(_) { v.text("hint", "⌘↵ approve  ·  ⌘D dismiss  ·  ⌘↑↓ select  ·  ⌘N new", muted) }
         else if !s.cards.is_empty() { v.text("hint", "⌘↓ select", muted) }
+        draw_help_button(mut v)
     }
 }

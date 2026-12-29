@@ -1,0 +1,10 @@
+BRIGHTWATER ELECTRICITY BOARD
+Sample bill for the Marrow demo. The board is made up.
+
+Bill for flat B-404, December 2026
+Consumer number: 4471 0093 22
+Units used: 212
+Amount payable: Rs. 1,870
+Due date: 14 January 2027
+Late fee after the due date: Rs. 75
+Pay by UPI to brightwater@examplebank or at the ward office.

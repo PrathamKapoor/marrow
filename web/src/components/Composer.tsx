@@ -23,7 +23,7 @@ export function Composer({ marrow, file, setFile }: { marrow: Marrow; file: File
   }
 
   return (
-    <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto px-6 py-10 max-sm:px-4">
+    <div className="grid min-h-0 flex-1 grid-cols-1 place-items-center overflow-y-auto px-6 py-10 max-sm:px-4">
     <form className="t-page w-full max-w-[600px]" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <h3 className="font-display text-[40px] font-semibold leading-[44px] tracking-[-0.01em]">What are you putting off?</h3>
       <p className="mb-6 mt-3 text-pretty text-muted">Type it, say it, or drop the file here. The draft waits in your queue until you approve it.</p>

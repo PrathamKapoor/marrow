@@ -1,6 +1,6 @@
 # Design references for the web preview
 
-Gathered 27 December 2026. What was looked at, what is used and what is left out. 21st.dev and Hover.dev keep their component source behind an account, so those patterns (spotlight border, bento grid) are written here from scratch.
+Gathered 27 December 2026, and changed on 29 December. What was looked at, what is used and what is left out. 21st.dev and Hover.dev keep their component source behind an account, so those patterns (spotlight border, bento grid) are written here from scratch.
 
 ## AffectUI (agent run, approval, two-pane queue)
 
@@ -22,7 +22,10 @@ Left out: risk badges, countdowns, "always allow", avatars, brand logos.
 
 Source: `@paper-design/shaders-react` 0.0.84.
 
-- Used: `GodRays`, hero only, in crimson over the canvas colour. It stays visible behind bold type without a glowing blob.
+- Used: `ShaderMount`, which runs the page's own shader in `src/components/Light.tsx`.
+- The shader draws one arc of crimson light with a bone core. The broad arc follows the "Clean" gradient by @SujinBuilds, and the silk strands and grain follow "Riptide" from gradientarchive.com. Only the form is taken. The colours are Marrow's.
+- It is in the hero, behind the workspace, in the sandbox figure (it sweeps in when the compiler refuses), under Bulbul's button (it flows faster while the voice plays) and in the footer. Text sits on the dark side of the arc or on a solid panel.
+- The first version used `GodRays`.
 - `speed: 0` under `prefers-reduced-motion`.
 
 ## Transitions.dev

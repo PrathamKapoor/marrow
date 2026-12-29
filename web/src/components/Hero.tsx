@@ -1,11 +1,12 @@
 "use client";
 
-import { GodRays } from "@paper-design/shaders-react";
 import { motion, useReducedMotion, useScroll, useTransform } from "motion/react";
 import { useRef } from "react";
 import { BINARY, REPO, SPECS } from "@/lib/facts";
 import { HeroRun } from "./HeroRun";
 import { DownIcon } from "./icons";
+import { Light } from "./Light";
+import { TOUR_EVENT } from "./Tour";
 
 export function Hero() {
   const still = useReducedMotion();
@@ -18,32 +19,18 @@ export function Hero() {
   return (
     <header ref={header} className="relative isolate flex min-h-svh flex-col overflow-hidden border-b border-line">
       <motion.div aria-hidden="true" className="absolute inset-0 -z-10" style={{ y: light }}>
-        <GodRays
-          className="size-full"
-          colorBack="#0c0a0a"
-          colorBloom="#d9383a"
-          colors={["#d9383a", "#8f2024", "#4a1214", "#d9383acc"]}
-          density={0.34}
-          spotty={0.32}
-          midSize={0.16}
-          midIntensity={0.35}
-          intensity={0.72}
-          bloom={0.3}
-          offsetX={0.34}
-          offsetY={-0.52}
-          speed={still ? 0 : 0.8}
-          frame={24_000}
-        />
+        <Light center={[-1.72, 1.5]} radius={1.35} width={0.9} speed={1} className="max-lg:hidden" />
+        <Light center={[-0.4, 1.24]} radius={0.56} width={0.45} speed={1} className="lg:hidden" />
       </motion.div>
-      {/* Keeps the words on calm, dark ground wherever the rays turn. */}
-      <div aria-hidden="true" className="hero-shade absolute inset-0 -z-10" />
-
       <nav className="mx-auto flex h-20 w-full max-w-[1360px] shrink-0 items-center justify-between px-6 max-sm:h-16 max-sm:px-4">
         <span className="font-display text-heading font-semibold">Marrow</span>
-        <a href={REPO} className="t-press -mr-3 rounded-control px-3 py-2 text-bone/80 hover:text-bone">Source on GitHub</a>
+        <div className="flex gap-1">
+        <button type="button" onClick={() => dispatchEvent(new Event(TOUR_EVENT))} className="t-press rounded-control bg-canvas/85 px-4 py-2 text-bone hover:bg-canvas max-lg:bg-transparent max-sm:px-2">Tour</button>
+        <a href={REPO} className="t-press rounded-control bg-canvas/85 px-4 py-2 text-bone hover:bg-canvas max-lg:-mr-4 max-lg:bg-transparent">Source on GitHub</a>
+        </div>
       </nav>
 
-      <motion.div style={{ y: words, opacity: fade }} className="mx-auto grid w-full max-w-[1360px] flex-1 grid-cols-[minmax(0,1fr)_432px] items-center gap-12 px-6 py-8 max-lg:grid-cols-1 max-lg:gap-10 max-sm:px-4 max-sm:py-6">
+      <motion.div style={{ y: words, opacity: fade }} className="mx-auto grid w-full max-w-[1360px] flex-1 grid-cols-[minmax(0,1fr)_432px] items-center gap-12 px-6 py-8 max-lg:grid-cols-1 max-lg:gap-24 max-sm:px-4 max-sm:py-6">
         <div>
           <h1 className="font-display text-hero font-bold">Put it off. <span className="block">Marrow drafts it.</span></h1>
           <p className="mt-6 max-w-[32em] text-pretty text-title text-bone/80 max-sm:mt-4 max-sm:text-body">
@@ -61,14 +48,16 @@ export function Hero() {
         <HeroRun />
       </motion.div>
 
-      <dl className="mx-auto grid w-full max-w-[1360px] shrink-0 grid-cols-4 px-6 pb-8 max-sm:grid-cols-2 max-sm:gap-y-4 max-sm:px-4">
+      <div className="shrink-0 border-t border-line bg-canvas">
+      <dl className="mx-auto grid max-w-[1360px] grid-cols-4 px-6 max-sm:grid-cols-2 max-sm:px-4">
         {SPECS.map((s) => (
-          <div key={s.label} className="flex flex-col-reverse border-l border-bone/20 pl-4">
+          <div key={s.label} className="flex flex-col-reverse border-l border-line py-5 pl-5 last:border-r max-sm:pl-4">
             <dt className="text-small text-bone/70">{s.label}</dt>
             <dd className="font-display text-heading font-semibold tabular-nums">{s.value}</dd>
           </div>
         ))}
       </dl>
+      </div>
     </header>
   );
 }
