@@ -1,4 +1,5 @@
 /** What stands between a public page and the Sarvam bill. */
+import { boundedBytes } from "./body.ts";
 import { AppError } from "./sarvam.ts";
 
 const WINDOW_MS = 10 * 60_000;
@@ -74,8 +75,7 @@ export function visitorId(req: Request): string {
 
 /** The JSON body of a request, no larger than `max` bytes. */
 export async function readJson(req: Request, max = 64_000): Promise<Record<string, unknown>> {
-  const text = await req.text();
-  if (Buffer.byteLength(text) > max) throw new AppError("That's too much text for this preview.", 413);
+  const text = (await boundedBytes(req, max, "That's too much text for this preview.")).toString("utf8");
   try {
     const got = JSON.parse(text);
     if (got && typeof got === "object" && !Array.isArray(got)) return got;

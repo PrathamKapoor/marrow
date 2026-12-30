@@ -1,4 +1,5 @@
 import { failure, guard, problem } from "@/lib/guard";
+import { boundedRequest } from "@/lib/body";
 import { ASK, ASK_MEMO } from "@/lib/prompts";
 import { AppError, draft, FAST_MODEL, MODEL_105B, quickBrief, readDocument, transcribe, type Attachment, type Run } from "@/lib/sarvam";
 import type { RunEvent } from "@/lib/steps";
@@ -8,6 +9,14 @@ export const maxDuration = 300;
 
 /** Page objects a PDF shows in plain sight. Compressed ones hide theirs, and the size limit covers those. */
 const MAX_PAGES = 10;
+
+/** The most bytes of one capture request: the file, the form around it, and some room. */
+export const MAX_FORM_BYTES = MAX_FILE_BYTES + 100_000;
+
+/** The form's bytes, stopped at `max` even when Content-Length lies about the size. */
+export async function boundedForm(req: Request, max: number): Promise<FormData> {
+  return (await boundedRequest(req, max, "Files here can be 4 MB. The Mac app takes up to 100 MB.")).formData();
+}
 
 async function checkFile(file: File) {
   if (!file.size) throw new AppError("That file is empty.", 400);
@@ -36,8 +45,12 @@ async function read(file: File, run: Run): Promise<Attachment> {
 export async function POST(req: Request) {
   try {
     guard("capture", req);
-    if (Number(req.headers.get("content-length")) > MAX_FILE_BYTES + 100_000) throw new AppError("Files here can be 4 MB. The Mac app takes up to 100 MB.", 413);
-    const form = await req.formData().catch(() => { throw new AppError("The request isn't a valid form.", 400); });
+    const declared = Number(req.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > MAX_FORM_BYTES) throw new AppError("Files here can be 4 MB. The Mac app takes up to 100 MB.", 413);
+    const form = await boundedForm(req, MAX_FORM_BYTES).catch((e) => {
+      if (e instanceof AppError) throw e;
+      throw new AppError("The request isn't a valid form.", 400);
+    });
     const given = form.get("prompt");
     const prompt = typeof given === "string" ? given.trim() : "";
     if (prompt.length > MAX_PROMPT) throw new AppError(`Prompts here can be ${MAX_PROMPT} characters.`, 413);
