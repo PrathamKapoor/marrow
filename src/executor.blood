@@ -38,15 +38,31 @@ pub fn run_auto(id: i64) -> FileOp needs { FsRead, FsWrite, Db } fails { AppErro
     carry_out(item, planned_op(item, ""), .AutoDone)?
 }
 
-/// Moves a file back to where it was, and returns that change. `move_new` refuses when the file has
-/// left `dst` or something new stands at `src`, so a crash or a later edit can't lose anything.
-pub fn undo(id: i64) -> FileOp needs { FsWrite, Db } fails { AppError } {
+/// Moves a file back to where it was, and returns that change. The file at the destination must
+/// still be the one Marrow moved there - a replaced or edited file is a conflict, not an undo.
+pub fn undo(id: i64) -> FileOp needs { FsRead, FsWrite, Db } fails { AppError } {
     let item = Db.get_item(id)?
     if !can_undo(item) { fail AppError.NotUndoable { id } }
-    let done: Option<FileOp> = .None
-    for entry in Db.undo_entries(id)? { if entry.op.op_type == MOVE_OP { done = .Some(entry.op.clone()) } }
-    let .Some(op) = done else { fail AppError.NotUndoable { id } }
-    let back = FileOp { op_type: UNDO_OP, src_path: op.dst_path.clone(), dst_path: op.src_path.clone() }
+    let done: Option<JournalEntry> = .None
+    for entry in Db.journal_moves(id)? { done = .Some(entry) }
+    let back = match done {
+        .Some(record) => {
+            // The move's journal entry carries the identity the file had when it was approved.
+            let there = FsRead.stamp_of(record.op.dst_path)?
+            if "move:${there.size}:${there.modified}" != record.content_hash {
+                fail AppError.UndoConflict { id }
+            }
+            FileOp { op_type: UNDO_OP, src_path: record.op.dst_path.clone(), dst_path: record.op.src_path.clone() }
+        }
+        // A store made before the journal has no identity to check; the move replay is guarded by
+        // `move_new`, which never overwrites.
+        .None => {
+            let prior: Option<FileOp> = .None
+            for entry in Db.undo_entries(id)? { if entry.op.op_type == MOVE_OP { prior = .Some(entry.op.clone()) } }
+            let .Some(op) = prior else { fail AppError.NotUndoable { id } }
+            FileOp { op_type: UNDO_OP, src_path: op.dst_path.clone(), dst_path: op.src_path.clone() }
+        }
+    }
     let log_id = Db.begin_undo(id, back)?
     let moved: Result<(), AppError> = try FsWrite.move_new(back.src_path, back.dst_path)
     if move moved is .Err(e) {

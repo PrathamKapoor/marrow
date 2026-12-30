@@ -37,6 +37,9 @@ pub enum AppError {
     NotAutomatic { id: i64 },
     /// Only a file move that went through can be undone.
     NotUndoable { id: i64 },
+    /// The file at the destination is no longer the one Marrow moved there, so undoing would move
+    /// someone else's file.
+    UndoConflict { id: i64 },
     /// The file was moved back, but the item still says it wasn't.
     UndoNotSaved { id: i64, detail: str },
     // Files

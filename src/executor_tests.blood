@@ -43,6 +43,28 @@ test "approving a move moves the file and logs both paths" {
     }
 }
 
+test "undo moves the same file back, and a replaced file is a conflict, not an undo" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/Users/me")?
+        std.sys.write_text("/Users/me/a.pdf", "pdf")?
+        provide { DbLive("/data/marrow.db"), FsWriteLive("/Users/me", "/data") } {
+            let id = queued("File it", Action.MoveFile { src: "/Users/me/a.pdf", dst: "/Users/me/Bills/a.pdf" })?
+            let _ = approve(id, "/data/drafts")?
+            let op = undo(id)?
+            assert op.dst_path == "/Users/me/a.pdf"
+            assert std.sys.Fs.read_text("/Users/me/a.pdf")? == "pdf"
+
+            let again = queued("File it", Action.MoveFile { src: "/Users/me/a.pdf", dst: "/Users/me/Bills/a.pdf" })?
+            let _ = approve(again, "/data/drafts")?
+            std.sys.write_text("/Users/me/Bills/a.pdf", "someone else's now")
+            let kept: Result<FileOp, AppError> = try undo(again)
+            assert kept.err() == .Some(AppError.UndoConflict { id: again })
+            assert std.sys.Fs.read_text("/Users/me/Bills/a.pdf")? == "someone else's now"
+            assert !std.sys.Fs.exists("/Users/me/a.pdf")?
+        }
+    }
+}
+
 test "a refused change overwrites nothing, stays pending and leaves no undo record" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         std.sys.Fs.make_dir_all("/Users/me")?
