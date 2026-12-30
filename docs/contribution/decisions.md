@@ -63,3 +63,87 @@ Append-only. One entry per decision, chronological. Author label is the contribu
 - **Risks:** a re-derived claim may itself be wrong; each gets its own repro test before the fix.
 - **Rollback:** n/a.
 - **Affected paths:** `docs/contribution/audit-closure.md`.
+
+## D-005 — Translate budget ceilings (M01)
+- **When:** 2026-12-30 23:30 IST
+- **Context:** XLAT-01 needs a hard regression ceiling (≤50 calls, ≤3 concurrent) while leaving
+  room for the bounded batch fallback and a couple of retries on a 6,000-character draft.
+- **Decision:** `TRANSLATE_BUDGET = { calls: 40, units: 60, concurrent: 3, ms: 50_000 }`. Units are
+  ~1,000 input characters each; the batch path for a 6k draft ends near 25 calls / 50 units, so
+  calls bind first and units absorb retries. `DEFAULT_LIMITS` (24 calls, 4,000 units, 3
+  concurrent, 55 s) sizes single-purpose routes adopted later.
+- **Alternatives:** 24 units (too tight — the batch path exhausted it mid-draft, surfacing 429s on
+  valid input); per-visitor only (rejected: amplification is per operation, not per visitor).
+- **Risks:** a pathological draft with very many short lines could still hit the budget mid-way;
+  that is the intended fail-closed behaviour (429, no fabricated translation, user retries).
+- **Rollback:** revert `74d803d`/`2d99b27`.
+- **Affected paths:** `web/src/lib/budget.ts`, `web/src/lib/sarvam.ts`.
+
+## D-006 — Origin allowlist and visitor identity (M01)
+- **When:** 2026-12-30 23:35 IST
+- **Context:** GUARD-01/02. The old check compared Origin's host to the request's own Host header
+  and trusted the first XFF value.
+- **Decision:** Origins must match `VERCEL_URL` (platform-set) or `MARROW_ALLOWED_ORIGINS`
+  exactly (scheme+host+port). With neither set, only localhost origins are accepted — local dev.
+  The visitor key is `x-real-ip` when running on Vercel (`VERCEL` set), else one labelled
+  `"local"` bucket away from a deployment.
+- **Alternatives:** same-host-with-proto compare (rejected: Host is client-controlled); XFF with
+  Vercel-only trust (rejected: XFF on Vercel is a chain whose first hop is the platform, and the
+  platform already provides x-real-ip).
+- **Risks:** a custom deployment domain must be listed in `MARROW_ALLOWED_ORIGINS` or it gets 403 —
+  documented in web/.env.example follow-up (M06b runbook).
+- **Rollback:** revert `19f0d76`.
+- **Affected paths:** `web/src/lib/guard.ts`, `web/src/lib/lib.test.ts`.
+
+## D-007 — Weighted daily budget and the shared-store seam (M01)
+- **When:** 2026-12-30 23:40 IST
+- **Context:** GUARD-02: per-instance counters cannot cap a multi-instance bill, and no new paid
+  service may be added without owner permission.
+- **Decision:** Routes carry weights (capture 5, refine 2, translate 2, pulse 1, speak 1) spending
+  a 1,200-unit daily budget; the store is a one-method seam with a per-process memory
+  implementation that says it is not shared; `MARROW_SHARED_LIMIT=required` makes guard refuse
+  paid calls with 503 until a real shared store is wired (owner work, documented in the runbook).
+- **Alternatives:** wiring Upstash/Vercel KV now (rejected: mandatory new paid dependency without
+  owner consent); Vercel WAF only (documented in research notes: per-region counters are not a
+  global budget).
+- **Risks:** the preview on multi-instance Vercel remains best-effort until the owner wires a
+  store — disclosed in the PR, not hidden.
+- **Rollback:** revert `ff1157b`.
+- **Affected paths:** `web/src/lib/guard.ts`.
+
+## D-008 — PDF page-count policy when pages are uncountable (M01)
+- **When:** 2026-12-30 23:45 IST
+- **Context:** Structural counting cannot see pages packed into compressed object streams; the
+  old regex silently reported zero for them.
+- **Decision:** Report `null` rather than invent a count. An uncountable PDF is accepted only up
+  to 2 MB (a few scanned pages); larger ones are refused with an honest message. Encrypted PDFs
+  are refused. Images are accepted by magic bytes with a declared-pixel budget of 40 MP.
+- **Alternatives:** a full PDF parser library (rejected: dependency churn for one check);
+  rejecting all compressed-object-stream PDFs (rejected: most modern PDFs would fail).
+- **Risks:** a malicious ≤2 MB PDF with hundreds of object-stream pages passes the page limit —
+  bounded by the 4 MB upload cap and Document AI's own limits; noted as residual risk.
+- **Rollback:** revert `4771839`.
+- **Affected paths:** `web/src/lib/inspect.ts`, `web/src/app/api/capture/route.ts`.
+
+## D-009 — A mislabelled local commit was reset before it was ever pushed (M01)
+- **When:** 2026-12-30 23:40 IST
+- **Context:** Two parallel `git commit` calls raced on the index lock; one landed with the
+  sarvam changes under the prism commit message.
+- **Decision:** `git reset --soft HEAD~1` (local only, nothing had been pushed), unstage, and
+  re-commit the three native mirrors individually (`163ee34`, `3d38a2c`, `b860d59`). No published
+  history was rewritten; the mistake is recorded here rather than hidden.
+- **Lesson:** native-file commits run strictly sequentially on this machine.
+- **Rollback:** n/a.
+- **Affected paths:** git history only.
+
+## D-010 — Native mirrors are verified by CI, not by this host (M01)
+- **When:** 2026-12-30 23:45 IST
+- **Context:** Blood 0.0.20 cannot run on this Windows host (D-002), but PRISM-01, MODEL-02 and
+  TTS-01 have native halves.
+- **Decision:** Native mirrors are written in the smallest possible change, mirroring existing
+  test idioms, and marked `source + CI-pending` in the ledger. If CI fails on the draft PR, the
+  failure is reported honestly and fixed before the PR is marked ready.
+- **Alternatives:** skipping native mirrors (rejected: half-fixed contracts lie about the app);
+  building Blood from source on Windows (rejected in D-002).
+- **Rollback:** revert the three commits.
+- **Affected paths:** `src/prism.blood`, `src/sarvam.blood`, `src/bulbul.blood` + their tests.

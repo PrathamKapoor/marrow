@@ -29,49 +29,53 @@ therefore `blocked` locally and covered by upstream CI (macos-latest, ubuntu-lat
 | Native tests | `blood test` / `blood check` / `bash tools/check-sandbox.sh` | BLOCKED locally; CI runs them on macOS/Linux per `.github/workflows/ci.yml` (contents: read, pinned installer) |
 | Browser baseline | viewport screenshots 320–1920 | BLOCKED locally this milestone (no browser automation configured yet); scheduled in M04 |
 
-## 39-ID closure matrix (baseline statuses)
+## 39-ID closure matrix (updated after M01, 2026-12-30 23:45 IST)
 
-| ID | Sev | Status at 4073669 | Evidence (path/line at this commit) | Plan |
-| --- | --- | --- | --- | --- |
-| XLAT-01 | P0 | OPEN (web) | `web/src/lib/sarvam.ts:236-241` — line-count mismatch triggers one translate call per line via unbounded `Promise.all`; no budget, no retry cap, no concurrency bound | M01a |
-| NATIVE-CRASH-SQL | P0 | OPEN | `src/db.blood:385-404` commits status+undo_log before effect; `src/executor.blood:47-59` effect after commit; crash between → approved+undo row, no effect; retry hits `NotPending` (db.blood:392-402) | M02a |
-| TLS-01 | P0 | OPEN | `package.blood:8-18` grants `http.tls`/`tls.io`; `src/main.blood:24,47,63,73` provides `http.ClientFetch` for all native clients | M02c |
-| DATE-01 | P1 | OPEN (web) | `web/src/lib/dates.ts:40-53` — only month-word dates; ISO `2027-01-31` and `05/02/2027` unparsed | M03b |
-| DATE-02 | P1 | OPEN (web) | `dates.ts:47-48` keeps only the earlier day of "22 and 23 January"; enshrined at `lib.test.ts:32` | M03b |
-| DATE-04 | P1 | OPEN (web) | `dates.ts:120` — draft with <2 dated items returns before document coverage check | M03b |
-| DATE-05 | P1 | OPEN (web) | `dates.ts:121-131` — coverage keyed by date value; two same-day obligations collapse to one | M03b |
-| DATE-06 | P1 | OPEN (web) | no unsupported-date check: draft dates never compared against source | M03b |
-| DATE-07 | P1 | OPEN (web) | `dates.ts:127-131` — missed source sentences appended verbatim as `- ${sentence}` bullets (injection included) | M03b |
-| DOC-01 | P1 | PARTIAL | `web/src/lib/sarvam.ts:182-183`, `src/docai.blood:163-174` — partial becomes a text note (`PARTIAL_NOTE`); no structured status through queue/refine/UI/export | M03a |
-| DOC-02 | P1 | OPEN | no benchmark corpus in repo | M06c |
-| GUARD-02 | P1 | OPEN (web) | `web/src/lib/guard.ts:33-38` — trusts first XFF value; in-memory counters (`guard.ts:16` comment admits shared-store need) | M01a |
-| LANG-01 | P1 | OPEN (both) | `web/src/lib/text.ts:52-63`, `src/translate.blood:153-163` — Devanagari ⇒ hi-IN, documented shortcut; no detection confidence/override | M03c |
-| LIVE-01 | P1 | PARTIAL | Pulse starts off (`DESIGN.md`, README); executor rechecks gate (`src/executor.blood:14-23`); consistency of UI copy vs auto behaviour to verify | M02b |
-| LIVE-02 | P1 | OPEN | no semantic/entity alignment validation on translation output (both sides) | M03c |
-| NATIVE-AUTO-SYMLINK | P1 | MITIGATED-PARTIAL | `src/files.blood:91-111` resolves real paths before containment check (physical, not lexical); TOCTOU between resolve and effect remains | M02b |
-| NATIVE-RACE-01 | P1 | OPEN | `src/executor.blood:7-10` approves content read before CAS; `begin_approval` guards only status, not content revision | M02a |
-| NATIVE-RACE-02 | P1 | OPEN | `src/files.blood:148-169` — name-based claim+rename; no no-replace handle revalidation at rename time | M02b |
-| NATIVE-UNDO-IDENTITY | P1 | OPEN | `src/executor.blood:27-43` — undo replays `move_new` with no persisted identity check of the file at dst | M02b |
-| PRISM-01 | P1 | PARTIAL | `src/prism.blood:70-78` + `web/src/lib/sarvam.ts:212-218` validate 0..1; no sum-to-1/distribution check, no margin/ambiguity policy | M01c |
-| PRIV-01 | P1 | PARTIAL | extracts stored in `items.doc_extract` (evidence need); provider error bodies logged up to 300 chars (`sarvam.ts:43-45`); no consent/retention docs | M06a |
-| REL-01 | P1 | PARTIAL | README has honest source CTA + Linux/Windows paths; no signed binary (owner-dependent) | M06b |
-| TRUNC-01 | P1 | OPEN (web) | `web/src/lib/sarvam.ts:16,100` — 24 000-char silent clip (`clipped` appends `…`), no coverage metadata | M03a |
-| XLAT-02 | P1 | OPEN | no numeric/entity alignment validation on translated drafts | M03c |
-| CLIENT-01 | P2 | OPEN (web) | `web/src/lib/client.ts:40-56` — `JSON.parse` per line unvalidated; no terminal/sequence/malformed handling beyond throw | M01c |
-| DATE-03 | P2 | OPEN (web) | `dates.ts` — no calendar validity ("31 February" accepted) | M03b |
-| GUARD-01 | P2 | OPEN (web) | `guard.ts:33-35` — origin compared by `host` only; scheme not checked | M01b |
-| GUARD-03 | P2 | PARTIAL | capture checks Content-Length before `formData()` (`route.ts:39`) but streams are not byte-capped; `readJson` reads full body before size check (`guard.ts:42-50`) | M01b |
-| LIVE-03 | P2 | OPEN | `web/src/components/Light.tsx` — no WebGL-unavailable static fallback | M04 |
-| MODEL-01 | P2 | PARTIAL | native validates action enum (`drafter.blood:220-222`); web checks only `action !== "save_draft"` (`sarvam.ts:109`), shape unvalidated | M01c |
-| MODEL-02 | P2 | OPEN (both) | `web/src/lib/sarvam.ts:73` and `src/sarvam.blood:106` — missing `finish_reason` accepted (only present-and-not-stop fails) | M01c |
-| PDF-01 | P2 | OPEN (web) | `web/src/app/api/capture/route.ts:18` — page count by regex on latin1 bytes; no structural parser, no pixel/size budgets | M01b |
-| REL-02 | P2 | OPEN | no build provenance exposed (CLI/window/web) | M06b |
-| REL-03 | P2 | PARTIAL | CI exists (mac+linux, pinned Blood, sandbox checks, no-Windows documented); LICENSE **absent** — owner decision | M06b |
-| TTS-01 | P2 | OPEN (both) | `web/src/lib/sarvam.ts:277-278` and `src/bulbul.blood:60` — RIFF/WAVE magic-only; declared lengths/format not validated | M01c |
-| TXT-01 | P2 | PARTIAL | `withMarkers` re-applies canonical source markers (both sides); needs regression tests for duplicate/shifted numbering | M03c |
-| UX-01 | P2 | PARTIAL | "Recorded run" labels exist (`HeroRun.tsx:45`, `Sandbox.tsx:86`, `useMarrow.ts:167`); workspace samples need explicit origin labels | M04 |
-| UX-02 | P2 | VERIFY | pane behaviour to assess in M04 | M04 |
-| UX-03 | P2 | OPEN | no automated viewport/keyboard/reduced-motion/a11y tests | M04 |
+Commits referenced below are on `contrib/marrow-trust-and-actions`. Web fixes are verified by the
+local suite (39 tests pass, typecheck and build clean at `54a636b`); native fixes compile and run
+only in CI (macOS/Linux) — proof level `source + CI-pending` until the draft PR's checks run.
+
+| ID | Sev | Status | Evidence / commit |
+| --- | --- | --- | --- |
+| XLAT-01 | P0 | CLOSED (web) | `2d99b27` — budget + batched fallback; repro `translate.test.ts`: 6,000-char mispaired replay ends at 25 calls, peak 3, ceiling 50/3; exhausted budget refuses with 429 and no fabricated text. Native translate has no per-line fallback (`source`). |
+| NATIVE-CRASH-SQL | P0 | OPEN | `src/db.blood:385-404` commits approval before effect; retry hits `NotPending`. M02a. |
+| TLS-01 | P0 | OPEN | `package.blood` http.tls grants; M02c. |
+| DATE-01 | P1 | OPEN (web) | M03b. |
+| DATE-02 | P1 | OPEN (web) | M03b. |
+| DATE-04 | P1 | OPEN (web) | M03b. |
+| DATE-05 | P1 | OPEN (web) | M03b. |
+| DATE-06 | P1 | OPEN (web) | M03b. |
+| DATE-07 | P1 | OPEN (web) | M03b. |
+| DOC-01 | P1 | OPEN | structured status still a text note; M03a. |
+| DOC-02 | P1 | OPEN | M06c. |
+| GUARD-02 | P1 | PARTIAL | `19f0d76` trusted identity (x-real-ip on Vercel, labelled local elsewhere); `ff1157b` weighted daily budget (1,200 units) + `MARROW_SHARED_LIMIT=required` fail-closed switch; a real shared store remains owner configuration → MITIGATED until wired. |
+| LANG-01 | P1 | OPEN | M03c. |
+| LIVE-01 | P1 | PARTIAL | gate hardening `31e2560`/`163ee34` reduces unasked moves; UI copy review in M02b. |
+| LIVE-02 | P1 | OPEN | M03c. |
+| NATIVE-AUTO-SYMLINK | P1 | MITIGATED-PARTIAL | resolve-then-check at `files.blood:91-111`; TOCTOU remains for M02b. |
+| NATIVE-RACE-01 | P1 | OPEN | M02a. |
+| NATIVE-RACE-02 | P1 | OPEN | M02b. |
+| NATIVE-UNDO-IDENTITY | P1 | OPEN | M02b. |
+| PRISM-01 | P1 | CLOSED (pending native CI) | web `31e2560`: sum-to-one (±0.02) + 0.2 margin, malformed distributions go to review (0.99/0.99/0.99 repro in `lib.test.ts`); native `163ee34` mirrors it with a test. |
+| PRIV-01 | P1 | PARTIAL | provider error bodies still logged up to 300 chars; consent/retention docs pending. M06a. |
+| REL-01 | P1 | PARTIAL | owner-dependent release work. M06b. |
+| TRUNC-01 | P1 | OPEN (web) | M03a. |
+| XLAT-02 | P1 | OPEN | M03c. |
+| CLIENT-01 | P2 | CLOSED (web) | `bc25ca2` — `parseRunEvent` schema, actionable failure, caller AbortSignal; repro `steps.test.ts`. |
+| DATE-03 | P2 | OPEN (web) | M03b. |
+| GUARD-01 | P2 | CLOSED (web) | `19f0d76` — configured-origin compare (scheme+host+port), Host header untrusted; repro in `lib.test.ts`. |
+| GUARD-03 | P2 | CLOSED (web) | `ed5f193` — bounded stream readers for JSON and multipart bodies; repro `body.test.ts`. |
+| LIVE-03 | P2 | OPEN | M04. |
+| MODEL-01 | P2 | PARTIAL | web CLOSED `1b1f6d7` (shape enum); native validates action (`drafter.blood:220-222`) but still treats any non-"list" shape as prose — native shape check pending. |
+| MODEL-02 | P2 | CLOSED (pending native CI) | web `2fef9c9`; native `3d38a2c` (`require_finished` in `decode_reply`, streams unchanged, test added). |
+| PDF-01 | P2 | CLOSED (web) | `4771839` — structural page count (stream-skipping scan, declared `/Count` wins), encrypted refused, uncountable PDFs bounded by size, image magic-byte sniff + 40 MP budget; repro `inspect.test.ts`. Native reads whole files offline (`source`). |
+| REL-02 | P2 | OPEN | M06b. |
+| REL-03 | P2 | PARTIAL | upstream CI reviewed (contents: read, pinned installer, no Windows job documented); LICENSE still absent (owner). |
+| TTS-01 | P2 | CLOSED (pending native CI) | web `54a636b` (`soundWav`: chunk walk, declared sizes, playable fmt; 12-byte header repro); native `b860d59` mirrors with updated voice test. |
+| TXT-01 | P2 | PARTIAL | canonical markers restored; M03c adds invariant tests. |
+| UX-01 | P2 | PARTIAL | upstream labels verified; M04. |
+| UX-02 | P2 | VERIFY | M04. |
+| UX-03 | P2 | OPEN | M04. |
 
 ## Environment-blocked items (owner prerequisites)
 
