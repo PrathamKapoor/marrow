@@ -9,11 +9,8 @@ app=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp -R "$app/package.blood" "$app/package.lock" "$app/src" "$tmp/"
-mkdir "$tmp/.blood"
-# Only the fetched packages: a build running at the same time rewrites the rest.
-[ -d "$app/.blood/pkgs" ] || { echo "FAIL: run \`blood check\` once first, to fetch the packages"; exit 1; }
-cp -R "$app/.blood/pkgs" "$tmp/.blood/"
 cd "$tmp"
+# Packages resolve from the compiler's shared store; `blood check` refuses nothing about location.
 
 # The compiler checks what a function may use. This checks which file uses it.
 only_in() {

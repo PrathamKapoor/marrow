@@ -100,7 +100,7 @@ pub fn run_list() -> u8 needs { FsRead, FsWrite, Db, std.sys.Stdio } {
     } catch { e => report(std.text.show(e)) }
 }
 
-pub fn run_approve(id: i64, drafts_dir: str) -> u8 needs { FsWrite, Db, std.sys.Stdio } {
+pub fn run_approve(id: i64, drafts_dir: str) -> u8 needs { FsRead, FsWrite, Db, std.sys.Stdio } {
     try {
         let op = approve(id, drafts_dir)?
         say("Approved #$id: ${op.dst_path}\n")?
@@ -130,7 +130,7 @@ priv fn words_to_speak(item: Item, lang: Option<str>) -> Translation needs { Tra
     translate_draft(item.draft_title, item.draft_body, wanted)?
 }
 
-pub fn run_undo(id: i64) -> u8 needs { FsWrite, Db, std.sys.Stdio } {
+pub fn run_undo(id: i64) -> u8 needs { FsRead, FsWrite, Db, std.sys.Stdio } {
     try {
         let op = undo(id)?
         say("Undone #$id: back at ${op.dst_path}\n")?

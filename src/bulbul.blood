@@ -77,9 +77,9 @@ pub fn sound_wav(bytes: [u8]) -> bool {
     if bytes[0..4] != b"RIFF" || bytes[8..12] != b"WAVE" { return false }
     let riff = u32_le(bytes, 4)
     if riff < 36 || 8 + riff > bytes.len() { return false }
-    let mut at: u64 = 12
-    let mut fmt = false
-    let mut data = false
+    let at: u64 = 12
+    let fmt = false
+    let data = false
     while at + 8 <= std.num.min<u64>(bytes.len(), 8 + riff) {
         let id = bytes[at..at + 4]
         let size = u32_le(bytes, at + 4)

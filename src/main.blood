@@ -2,7 +2,7 @@
 namespace marrow
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, tls.awslc.Sys, tls.awslc.Live } {
         let .Some(command) = parse_command(std.os.args()) else {
             std.sys.Stdio.eprintln(USAGE)
             return 2
@@ -75,8 +75,8 @@ pub fn main() -> u8 {
                     }
                 }
                 .List => provide { FsReadLive(home), FsWriteLive(home, data_dir) } { run_list() }
-                .Undo { id } => provide { FsWriteLive(home, data_dir) } { run_undo(id) }
-                .Approve { id } => provide { FsWriteLive(home, data_dir) } { run_approve(id, std.path.join(data_dir, "drafts")) }
+                .Undo { id } => provide { FsReadLive(home), FsWriteLive(home, data_dir) } { run_undo(id) }
+                .Approve { id } => provide { FsReadLive(home), FsWriteLive(home, data_dir) } { run_approve(id, std.path.join(data_dir, "drafts")) }
                 .Skip { id } => run_skip(id)
             }
         }

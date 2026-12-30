@@ -44,7 +44,7 @@ pub fn undo(id: i64) -> FileOp needs { FsRead, FsWrite, Db } fails { AppError } 
     let item = Db.get_item(id)?
     if !can_undo(item) { fail AppError.NotUndoable { id } }
     let done: Option<JournalEntry> = .None
-    for entry in Db.journal_moves(id)? { done = .Some(entry) }
+    for entry in Db.journal_moves(id)? { done = .Some(entry.clone()) }
     let back = match done {
         .Some(record) => {
             // The move's journal entry carries the identity the file had when it was approved.
@@ -128,14 +128,14 @@ priv fn make_effect(item: Item, intent: JournalEntry) needs { FsRead, FsWrite, D
 /// already there. What lands is hashed; a destination holding something else is never touched.
 priv fn make_draft(intent: JournalEntry, text: str) needs { FsWrite } fails { AppError } {
     let staged = "${intent.op.dst_path}.part-${intent.id}"
-    if FsWrite.has_file(intent.op.dst_path) {
+    if FsWrite.has_file(intent.op.dst_path)? {
         // Something stands at the destination. If it is exactly what this approval wrote before
         // an interruption, the work is already done; anything else is left untouched.
         let there = std.enc.hex_32(std.hash.blake3(FsWrite.read_own(intent.op.dst_path)?))
         if there == intent.content_hash { return }
         fail AppError.AlreadyExists { path: intent.op.dst_path.clone() }
     }
-    if FsWrite.has_file(staged) { FsWrite.remove(staged)? }
+    if FsWrite.has_file(staged)? { FsWrite.remove(staged)? }
     FsWrite.write_new(staged, text)?
     let wrote = FsWrite.publish_new(staged, intent.op.dst_path)?
     if wrote != intent.content_hash { fail AppError.Stuck { id: intent.item_id, detail: "published bytes don't match the approval" } }
@@ -146,11 +146,11 @@ priv fn make_draft(intent: JournalEntry, text: str) needs { FsWrite } fails { Ap
 priv fn make_move(intent: JournalEntry) needs { FsRead, FsWrite } fails { AppError } {
     let src = intent.op.src_path
     let dst = intent.op.dst_path
-    if FsWrite.has_file(dst) {
+    if FsWrite.has_file(dst)? {
         let there = FsRead.stamp_of(dst)?
         if "move:${there.size}:${there.modified}" == intent.content_hash {
             // The move already happened; a source still standing too means nobody moved it.
-            if FsWrite.has_file(src) { fail AppError.AlreadyExists { path: src.clone() } }
+            if FsWrite.has_file(src)? { fail AppError.AlreadyExists { path: src.clone() } }
             return
         }
         fail AppError.AlreadyExists { path: dst.clone() }
@@ -179,7 +179,7 @@ pub fn resume_item(id: i64) needs { FsRead, FsWrite, Db } fails { AppError } {
 
 /// Finishes every approval still open in the journal. A failure on one item is recorded on that
 /// item and never stops the rest.
-pub fn reconcile() needs { FsRead, FsWrite, Db } {
+pub fn reconcile() needs { FsRead, FsWrite, Db } fails { AppError } {
     for entry in Db.journal_open_all()? {
         let made: Result<(), AppError> = try make_effect(Db.get_item(entry.item_id)?, entry)
         match move made {
