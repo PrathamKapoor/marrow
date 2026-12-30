@@ -101,7 +101,9 @@ async function complete(model: string, system: string, user: string, schema?: { 
     }),
   });
   const choice = reply?.choices?.[0];
-  if (choice?.finish_reason && choice.finish_reason !== "stop") throw new AppError("The draft stopped early, so nothing was queued. Try again.");
+  if (!choice) throw badReply();
+  // A reply without a stop marker may simply have run out of room; it is not a finished draft.
+  if (choice.finish_reason !== "stop") throw new AppError("The draft stopped early, so nothing was queued. Try again.");
   const content = choice?.message?.content;
   if (typeof content !== "string" || !content.trim()) throw badReply();
   return content.replace(/^(?:[ \t\r]*\n)+/, "");
