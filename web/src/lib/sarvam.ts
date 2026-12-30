@@ -53,9 +53,10 @@ async function send(path: string, init: RequestInit, spend?: { budget: Budget; u
         timer?.cancel();
       }
       if (res.ok) return res;
-      const body = clipped(await res.text().catch(() => ""), 300);
-      // For the server log only. The visitor gets the plain sentence.
-      console.error("sarvam", path, res.status, body);
+      const body = (await res.text().catch(() => "")).replace(/\s+/g, " ");
+      // The server log keeps the status and the reply's shape, never a whole body: a provider
+      // error can echo the document that triggered it.
+      console.error("sarvam", path, res.status, body.slice(0, 40));
       if (RETRYABLE.has(res.status) && attempt < 3) {
         const asked = Number(res.headers.get("retry-after"));
         const wait = Math.min(Math.max(Number.isFinite(asked) && asked > 0 ? asked * 1000 : 0, 500 * 2 ** (attempt - 1) + Math.floor(Math.random() * 250)), 5_000);
