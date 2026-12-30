@@ -99,6 +99,81 @@ export function imageKind(bytes: Uint8Array): "png" | "jpeg" | "tiff" | null {
   return null;
 }
 
+/** The recording format the first bytes declare, or null when they declare none of ours. */
+export function audioKind(bytes: Uint8Array): "wav" | "mp3" | "mp4" | null {
+  if (bytes.length > 12 && latin(bytes, 0, "RIFF") && latin(bytes, 8, "WAVE")) return "wav";
+  if (bytes.length > 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return "mp3";
+  if (bytes.length > 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return "mp3";
+  if (bytes.length > 12 && latin(bytes, 4, "ftyp")) return "mp4";
+  return null;
+}
+
+/** How long a `.wav` says it is, in seconds, or null when its chunks don't add up. */
+export function wavSeconds(bytes: Uint8Array): number | null {
+  if (audioKind(bytes) !== "wav") return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let at = 12;
+  let fmt: { format: number; rate: number; byteRate: number } | null = null;
+  let dataBytes = 0;
+  while (at + 8 <= bytes.length) {
+    const id = String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+    const size = view.getUint32(at + 4, true);
+    if (id === "fmt " && size >= 16 && at + 8 + 16 <= bytes.length) {
+      fmt = { format: view.getUint16(at + 8, true), rate: view.getUint32(at + 12, true), byteRate: view.getUint32(at + 16, true) };
+    } else if (id === "data") {
+      dataBytes = size;
+    }
+    at += 8 + size + (size % 2);
+  }
+  if (!fmt || !dataBytes) return null;
+  const supported = (fmt.format === 1 || fmt.format === 3) && fmt.rate >= 8_000 && fmt.rate <= 48_000 && fmt.byteRate > 0;
+  if (!supported) return null;
+  return dataBytes / fmt.byteRate;
+}
+
+const MP3_BITRATES: [number[], number[]] = [
+  // MPEG1 Layer III, then MPEG2 and MPEG2.5 Layer III, in kbit/s; index 0 and 15 are not used.
+  [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0],
+  [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0],
+];
+const MP3_RATES: [number[], number[], number[]] = [
+  [44_100, 48_000, 32_000],
+  [22_050, 24_000, 16_000],
+  [11_025, 12_000, 8_000],
+];
+
+/** How long an MP3 is likely to be, from its first frame's rate, or null when it can't be read. */
+export function mp3Seconds(bytes: Uint8Array): number | null {
+  let at = 0;
+  if (bytes.length > 10 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) {
+    const size = ((bytes[6] & 0x7f) << 21) | ((bytes[7] & 0x7f) << 14) | ((bytes[8] & 0x7f) << 7) | (bytes[9] & 0x7f);
+    at = 10 + size;
+  }
+  while (at < bytes.length - 4 && bytes[at] !== 0xff) at += 1;
+  if (at > bytes.length - 4) return null;
+  const versionBits = (bytes[at + 1] >> 3) & 3;
+  const layerBits = (bytes[at + 1] >> 1) & 3;
+  if (layerBits !== 1) return null; // Layer III only: the memo formats Saaras takes.
+  const family = versionBits === 3 ? 0 : 1;
+  const rateRow = versionBits === 3 ? 0 : versionBits === 2 ? 1 : 2;
+  const kbps = MP3_BITRATES[family][(bytes[at + 2] >> 4) & 15];
+  const rate = MP3_RATES[rateRow][(bytes[at + 2] >> 2) & 3];
+  if (!kbps || !rate) return null;
+  return (bytes.length * 8) / (kbps * 1000);
+}
+
+/** How long an `.m4a`/`.mp4` says it is, from its movie header, or null. */
+export function mp4Seconds(bytes: Uint8Array): number | null {
+  const at = indexOfWord(bytes, "mvhd", 0);
+  if (at < 0 || at + 24 > bytes.length) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes[at + 4] !== 0) return null; // version 1 boxes keep 8-byte times; leave them alone
+  const timescale = view.getUint32(at + 16);
+  const duration = view.getUint32(at + 20);
+  if (!timescale) return null;
+  return duration / timescale;
+}
+
 /** The pixels a PNG or JPEG declares, or null when this format's size isn't worth parsing here. */
 export function imagePixels(bytes: Uint8Array): number | null {
   const kind = imageKind(bytes);

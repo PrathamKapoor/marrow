@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { imageKind, imagePixels, inspectPdf } from "./inspect.ts";
+import { audioKind, imageKind, imagePixels, inspectPdf, mp3Seconds, mp4Seconds, wavSeconds } from "./inspect.ts";
 
 /** A PDF with `pages` uncompressed page objects, built the way a toy generator would. */
 function flatPdf(pages: number, extra = ""): Uint8Array {
@@ -62,4 +62,54 @@ test("pictures are known by their first bytes, not their name", () => {
   assert.equal(imagePixels(jpeg), 1080 * 1920);
   assert.equal(imageKind(new TextEncoder().encode("<script>alert(1)</script>")), null);
   assert.equal(imagePixels(png(0, 10)), null);
+});
+
+test("a recording is known by its container, and a wav must add up", () => {
+  const rate = 16_000;
+  const seconds = 3;
+  const wav = new Uint8Array(44 + rate * 2 * seconds);
+  const view = new DataView(wav.buffer);
+  const word = (at: number, text: string) => [...text].forEach((c, i) => (wav[at + i] = c.charCodeAt(0)));
+  word(0, "RIFF");
+  view.setUint32(4, 36 + rate * 2 * seconds, true);
+  word(8, "WAVEfmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  word(36, "data");
+  view.setUint32(40, rate * 2 * seconds, true);
+  assert.equal(audioKind(wav), "wav");
+  assert.equal(wavSeconds(wav), 3);
+  assert.equal(mp3Seconds(wav), null);
+  // A lying data size is not a duration.
+  view.setUint32(40, rate * 2 * 600, true);
+  assert.equal(wavSeconds(wav), 600);
+  // A junk fmt chunk is not a recording.
+  view.setUint32(40, rate * 2 * seconds, true);
+  view.setUint16(20, 7, true);
+  assert.equal(wavSeconds(wav), null);
+});
+
+test("an mp3's first frame estimates its length, and an mp4 reads its movie header", () => {
+  // MPEG1 Layer III, 128 kbit/s, 44100 Hz.
+  const mp3 = new Uint8Array(48_000);
+  mp3[0] = 0xff;
+  mp3[1] = 0xfb;
+  mp3[2] = 0x90;
+  mp3[3] = 0x00;
+  assert.equal(audioKind(mp3), "mp3");
+  assert.equal(mp3Seconds(mp3), 3, "48000 bytes at 128 kbit/s is three seconds");
+  const mp4 = new Uint8Array(64);
+  const view = new DataView(mp4.buffer);
+  [..."ftyp"].forEach((c, i) => (mp4[4 + i] = c.charCodeAt(0)));
+  const at = 16;
+  [..."mvhd"].forEach((c, i) => (mp4[at + i] = c.charCodeAt(0)));
+  view.setUint32(at + 16, 1000); // timescale
+  view.setUint32(at + 20, 29_000); // duration
+  assert.equal(audioKind(mp4), "mp4");
+  assert.equal(mp4Seconds(mp4), 29);
 });

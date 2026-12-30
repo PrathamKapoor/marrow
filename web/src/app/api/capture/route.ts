@@ -1,6 +1,6 @@
 import { failure, guard, problem } from "@/lib/guard";
 import { boundedRequest } from "@/lib/body";
-import { imageKind, imagePixels, inspectPdf } from "@/lib/inspect";
+import { imageKind, imagePixels, inspectPdf, audioKind, mp3Seconds, mp4Seconds, wavSeconds } from "@/lib/inspect";
 import { ASK, ASK_MEMO } from "@/lib/prompts";
 import { AppError, draft, FAST_MODEL, MODEL_105B, quickBrief, readDocument, transcribe, type Attachment, type Run } from "@/lib/sarvam";
 import type { RunEvent } from "@/lib/steps";
@@ -15,6 +15,8 @@ const MAX_PAGES = 10;
 const MAX_PIXELS = 40_000_000;
 /** A PDF whose page count is unknowable is trusted only up to this size. */
 const MAX_UNCOUNTED_PDF = 2_000_000;
+/** The most seconds a recording may claim. Saaras takes 30; the page records at most 29. */
+const MAX_AUDIO_SECONDS = 30;
 
 /** The most bytes of one capture request: the file, the form around it, and some room. */
 export const MAX_FORM_BYTES = MAX_FILE_BYTES + 100_000;
@@ -29,8 +31,17 @@ async function checkFile(file: File) {
   if (file.size > MAX_FILE_BYTES) throw new AppError("Files here can be 4 MB. The Mac app takes up to 100 MB.", 413);
   const { reader } = sortOf(file.name);
   if (reader === "none") throw new AppError("Marrow reads PDFs, images, voice memos and text files.", 415);
-  if (reader !== "document") return;
+  if (reader !== "document" && reader !== "speech") return;
   const bytes = new Uint8Array(await file.arrayBuffer());
+  if (reader === "speech") {
+    const kind = audioKind(bytes);
+    if (!kind) throw new AppError("That file doesn't read as a recording. Export it again as .m4a, .mp3 or .wav.", 415);
+    const seconds = kind === "wav" ? wavSeconds(bytes) : kind === "mp3" ? mp3Seconds(bytes) : mp4Seconds(bytes);
+    // A .wav that doesn't add up is refused rather than sent; the others are only estimated.
+    if (kind === "wav" && seconds === null) throw new AppError("That recording can't be read. Export it again as .m4a, .mp3 or .wav.", 415);
+    if (seconds !== null && seconds > MAX_AUDIO_SECONDS) throw new AppError(`Recordings here can be ${MAX_AUDIO_SECONDS} seconds long. The Mac app takes longer ones.`, 413);
+    return;
+  }
   if (imageKind(bytes)) {
     const pixels = imagePixels(bytes);
     if (pixels !== null && pixels > MAX_PIXELS) throw new AppError("Pictures here can be 40 megapixels. The Mac app has no such limit.", 413);
