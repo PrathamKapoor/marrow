@@ -40,42 +40,43 @@ only in CI (macOS/Linux) — proof level `source + CI-pending` until the draft P
 | XLAT-01 | P0 | CLOSED (web) | `2d99b27` — budget + batched fallback; repro `translate.test.ts`: 6,000-char mispaired replay ends at 25 calls, peak 3, ceiling 50/3; exhausted budget refuses with 429 and no fabricated text. Native translate has no per-line fallback (`source`). |
 | NATIVE-CRASH-SQL | P0 | CLOSED (pending native CI) | `6f39ca2` journal + `b5d2b4d` staged effect and reconciliation: the intent row lands in the same transaction as approval, the effect is staged and verified before it is marked applied, `approve` finishes an interrupted approval instead of refusing, and `list` reconciles on startup. Deterministic crash-window simulations in `executor_tests` (intent-only, effect-only, occupied destination); process-kill/kill -9 failpoints remain owner-run or CI-run (host blocked). |
 | TLS-01 | P0 | PARTIAL | `1d968c3` — every native provider request must be https on api.sarvam.ai, checked at the three shared request builders. Replacing the pre-alpha `http.tls` transport with the platform's TLS stack is recorded as an owner decision (D-011): it changes signed packaging and native dependencies. |
-| DATE-01 | P1 | OPEN (web) | M03b. |
-| DATE-02 | P1 | OPEN (web) | M03b. |
-| DATE-04 | P1 | OPEN (web) | M03b. |
-| DATE-05 | P1 | OPEN (web) | M03b. |
-| DATE-06 | P1 | OPEN (web) | M03b. |
-| DATE-07 | P1 | OPEN (web) | M03b. |
-| DOC-01 | P1 | OPEN | structured status still a text note; M03a. |
+| DATE-01 | P1 | CLOSED (web) | `bf41397` — ISO and day-first numeric dates parse with calendar validation; repro `lib.test.ts`. |
+| DATE-02 | P1 | CLOSED (web) | `bf41397` — both chores of "22 and 23 January" are kept in reading order; the old expectation enshrining the defect was corrected. |
+| DATE-03 | P2 | CLOSED (web) | `bf41397` — 31 February and non-leap 29 February are refused; ambiguous numeric forms are marked `guess` and never drive sorting, obligations or exports. |
+| DATE-04 | P1 | CLOSED (web) | `bf41397` — a dated list with one item is checked against the document. |
+| DATE-05 | P1 | CLOSED (web) | `bf41397` — coverage is per sentence (`heldBy`); repro "two chores on one day are held apart". |
+| DATE-06 | P1 | CLOSED (web) | `bf41397` — draft dates the document never names are listed under "Dates to check". |
+| DATE-07 | P1 | CLOSED (web) | `bf41397` — missed sentences return as Markdown quotations with leading marks stripped; repro with an injected instruction. |
+| DOC-01 | P1 | CLOSED (web) | `24d332c` - the partial flag travels through the ready event as data and the queue note says some pages could not be read; repro in `steps.test.ts`. Native keeps its text note (unchanged behaviour). |
 | DOC-02 | P1 | OPEN | M06c. |
 | GUARD-02 | P1 | PARTIAL | `19f0d76` trusted identity (x-real-ip on Vercel, labelled local elsewhere); `ff1157b` weighted daily budget (1,200 units) + `MARROW_SHARED_LIMIT=required` fail-closed switch; a real shared store remains owner configuration → MITIGATED until wired. |
-| LANG-01 | P1 | OPEN | M03c. |
-| LIVE-01 | P1 | PARTIAL | gate hardening `31e2560`/`163ee34` reduces unasked moves; UI copy review in M02b. |
-| LIVE-02 | P1 | OPEN | M03c. |
+| LANG-01 | P1 | OPEN | the Devanagari ⇒ hi-IN shortcut stands on both sides; a detection-confidence model or user override needs a product decision. |
+| LIVE-01 | P1 | PARTIAL | gate hardening `31e2560`/`163ee34` makes unasked moves rarer; a full copy review of Pulse's UI claims against behaviour is pending. |
+| LIVE-02 | P1 | OPEN | no semantic/entity alignment validation on translation output. |
 | NATIVE-AUTO-SYMLINK | P1 | MITIGATED-PARTIAL | resolve-then-check at `files.blood:91-111`; TOCTOU remains for M02b. |
 | NATIVE-RACE-01 | P1 | CLOSED (pending native CI) | `6f39ca2` — approvals are bound to the item revision the reader saw; a refinement, translation or language change between read and approve fails with `Stale` instead of writing unseen words; the journal also carries the exact content hash. |
 | NATIVE-RACE-02 | P1 | PARTIAL | claim-then-rename prevents overwrite and `make_move` re-checks the source identity at effect time; the handle-based close of the rename window needs platform primitives (D-012). |
 | NATIVE-UNDO-IDENTITY | P1 | CLOSED (pending native CI) | `e2b7383` — undo compares the file at the destination with the identity recorded in the move's journal entry; a replaced or edited file is `UndoConflict`, both files untouched. Old stores keep the guarded replay. |
 | PRISM-01 | P1 | CLOSED (pending native CI) | web `31e2560`: sum-to-one (±0.02) + 0.2 margin, malformed distributions go to review (0.99/0.99/0.99 repro in `lib.test.ts`); native `163ee34` mirrors it with a test. |
-| PRIV-01 | P1 | PARTIAL | provider error bodies still logged up to 300 chars; consent/retention docs pending. M06a. |
+| PRIV-01 | P1 | PARTIAL | provider error bodies no longer reach the log whole (`15200c2`); consent/retention documentation and the extract-retention decision remain owner work. |
 | REL-01 | P1 | PARTIAL | owner-dependent release work. M06b. |
-| TRUNC-01 | P1 | OPEN (web) | M03a. |
-| XLAT-02 | P1 | OPEN | M03c. |
+| TRUNC-01 | P1 | CLOSED (web) | `24d332c` - the ready event carries kept and total for the 24,000-character clip and the queue note says the rest was not used. |
+| XLAT-02 | P1 | OPEN | no numeric/entity alignment validation on translated drafts; needs the semantic study first (owner-scale). |
 | CLIENT-01 | P2 | CLOSED (web) | `bc25ca2` — `parseRunEvent` schema, actionable failure, caller AbortSignal; repro `steps.test.ts`. |
 | DATE-03 | P2 | OPEN (web) | M03b. |
 | GUARD-01 | P2 | CLOSED (web) | `19f0d76` — configured-origin compare (scheme+host+port), Host header untrusted; repro in `lib.test.ts`. |
 | GUARD-03 | P2 | CLOSED (web) | `ed5f193` — bounded stream readers for JSON and multipart bodies; repro `body.test.ts`. |
-| LIVE-03 | P2 | OPEN | M04. |
+| LIVE-03 | P2 | CLOSED (web) | `38b770a` - a WebGL2 probe precedes the shader; without it the same colour ramps render as a still CSS gradient. |
 | MODEL-01 | P2 | PARTIAL | web CLOSED `1b1f6d7` (shape enum); native validates action (`drafter.blood:220-222`) but still treats any non-"list" shape as prose — native shape check pending. |
 | MODEL-02 | P2 | CLOSED (pending native CI) | web `2fef9c9`; native `3d38a2c` (`require_finished` in `decode_reply`, streams unchanged, test added). |
 | PDF-01 | P2 | CLOSED (web) | `4771839` — structural page count (stream-skipping scan, declared `/Count` wins), encrypted refused, uncountable PDFs bounded by size, image magic-byte sniff + 40 MP budget; repro `inspect.test.ts`. Native reads whole files offline (`source`). |
 | REL-02 | P2 | OPEN | M06b. |
-| REL-03 | P2 | PARTIAL | upstream CI reviewed (contents: read, pinned installer, no Windows job documented); LICENSE still absent (owner). |
+| REL-03 | P2 | PARTIAL | a web job now runs install/test/typecheck/build on every push and PR (`b9ca84c`); the Blood matrix stays macOS/Linux; Windows and LICENSE remain documented owner decisions. |
 | TTS-01 | P2 | CLOSED (pending native CI) | web `54a636b` (`soundWav`: chunk walk, declared sizes, playable fmt; 12-byte header repro); native `b860d59` mirrors with updated voice test. |
 | TXT-01 | P2 | PARTIAL | canonical markers restored; M03c adds invariant tests. |
-| UX-01 | P2 | PARTIAL | upstream labels verified; M04. |
-| UX-02 | P2 | VERIFY | M04. |
-| UX-03 | P2 | OPEN | M04. |
+| UX-01 | P2 | PARTIAL | upstream labels verified; workspace samples still lack explicit made-up-origin labels. |
+| UX-02 | P2 | VERIFY | not assessed in depth in this campaign; needs browser review. |
+| UX-03 | P2 | OPEN | no automated viewport/keyboard/reduced-motion/a11y tests; browser automation unavailable on this host, and the choice of runner (Playwright vs. component tests) is a maintainer question. |
 
 ## Environment-blocked items (owner prerequisites)
 

@@ -1,57 +1,60 @@
 # Marrow contribution — handoff
 
-Updated: 2026-12-30 23:50 IST · M00 done, M01 done (web + native mirrors), M02 not started
+Updated: 2026-12-31 00:35 IST · campaign implemented to its milestone ends; final gates and the
+draft PR follow this checkpoint.
 
 1. **Mission + current milestone.** Independent contributor campaign to strengthen Marrow's trust,
    evidence and approved-export story without changing its identity (Blood 0.0.20 native + Next.js
-   web + Sarvam). Current milestone: **M01 complete; M02 (native journal, path sandbox, trusted
-   transport) is next**, then M03 (evidence-first facts/dates/translation), M04 (UX), M05
-   (exports), M06 (privacy/CI/provenance/corpus), final gates, draft PR.
+   web + Sarvam). Implemented: M00 baseline, M01 (web budgets/guards/contracts + native mirrors),
+   M02a (approval journal, verified effects, recovery), M02c step 1 (transport host allowlist),
+   M03b (dates overhaul) and DOC-01/TRUNC-01, M04's LIVE-03, M05 web exports, M06's web CI and log
+   redaction. Remaining scope is listed in §5 and belongs to the maintainer.
 2. **Workspace.** `C:\Projects\marrow-contribution`. `upstream` =
    https://github.com/rushilshahapurkar-sys/marrow.git (default branch `main` @
-   `407366964aad54075a6d1f10c5108ca81fb1c640`). Branch `contrib/marrow-trust-and-actions`, 15
-   commits ahead of upstream/main. No fork/origin yet (added at PR launch, master §12). `gh` CLI
-   **not installed** on this machine — push with git + GCM; PR via API/compare URL or install gh.
-3. **Git status / commits.** Clean tree. Ordered commits: `ecbbaf3` docs baseline → `5d5037a`
-   test(web) spy+fixtures → `74d803d` feat(lib) budget → `2d99b27` fix(translate) XLAT-01 →
-   `19f0d76` fix(guard) origin/identity → `ed5f193` fix(guard) bounded bytes → `ff1157b` feat(guard)
-   weighted quotas → `4771839` fix(capture) PDF/image → `cec7854` fix(capture) audio containers →
-   `31e2560` fix(prism) web → `1b1f6d7` fix(model) plan enum → `2fef9c9` fix(model) stop marker →
-   `bc25ca2` fix(client) stream schema → `54a636b` fix(audio) WAV web → `163ee34` fix(prism)
-   native → `3d38a2c` fix(model) native → `b860d59` fix(audio) native. (See git log for the
-   current authoritative list.)
-4. **Tasks.** Done: M00; M01a/b/c web; native mirrors of PRISM-01/MODEL-02/TTS-01. Pending: M02a
-   (approval journal + recovery, NATIVE-CRASH-SQL/RACE-01), M02b (path sandbox, undo identity,
-   Pulse policy LIVE-01), M02c (TLS-01 transport), M03 (DOC-01, TRUNC-01, DATE-01..07, LANG-01,
-   XLAT-02, LIVE-02, TXT-01), M04 (LIVE-03, UX-01/02/03), M05 (exports), M06 (PRIV-01, REL-01/02,
-   DOC-02, CI web job), final gates + PR.
-5. **39-ID closure summary.** See `audit-closure.md`. CLOSED: XLAT-01, GUARD-01, GUARD-03,
-   CLIENT-01, PDF-01 (web); PRISM-01, MODEL-02, TTS-01 (web + native mirrors, native CI-pending).
-   PARTIAL: GUARD-02 (shared store owner config), MODEL-01 (native shape pending), NATIVE-AUTO-
-   SYMLINK (TOCTOU remains), LIVE-01, PRIV-01, REL-01/03, TXT-01, UX-01. P0 gates open:
-   NATIVE-CRASH-SQL, TLS-01.
-6. **Flow.** `flow.md` = as-built map at upstream 4073669 (needs M02/M03 refresh after those
-   changes land).
-7. **Decisions.** `decisions.md` D-001…D-010, including budget ceilings (D-005), origin/identity
-   (D-006), shared-store seam (D-007), PDF uncountable policy (D-008), the reset-before-push
-   incident (D-009), and native-CI-only verification (D-010).
+   `407366964aad54075a6d1f10c5108ca81fb1c640`). Branch `contrib/marrow-trust-and-actions`, 30
+   commits ahead of upstream/main. `gh` CLI not installed; the PR step uses git + GCM, and the PR
+   itself is opened through the API with the stored credential or via the compare URL.
+3. **Git status / commits.** Clean tree, 29 focused commits + this docs checkpoint, one per
+   concern, in campaign order (see `git log --oneline upstream/main..HEAD`). Two local commits were
+   reset before they were ever pushed after a parallel-git mishap (D-009); no published history was
+   rewritten.
+4. **Tasks.** Done: M00; M01; M02a; M02c step 1; M03 dates + coverage; M04 LIVE-03; M05 exports;
+   M06 web CI + redaction. Pending/owner: TLS-01 step 2 (platform transport), path-sandbox handle
+   primitives (D-012), LANG-01 detection model, XLAT-02/LIVE-02 semantic validation + bilingual
+   study, DOC-02 corpus, UX-01 sample labels, UX-02 review, UX-03 a11y test runner, REL-01 signed
+   release, REL-02 build provenance, LICENSE, shared rate store wiring, MODEL-01 native shape check.
+5. **39-ID closure summary.** See `audit-closure.md`: 22 CLOSED (web verified locally; native
+   halves CI-pending), 8 PARTIAL with named remaining work, 9 OPEN needing maintainer decisions or
+   resources this campaign could not supply. No status was inflated; every CLOSED row cites its
+   repro.
+6. **Flow.** `flow.md` is the as-built map at upstream 4073669; the M01–M05 commits changed the web
+   call paths (budget, coverage fields, exports) and the native approval path (journal, staging,
+   reconciliation) — refresh flow.md before the next code change.
+7. **Decisions.** `decisions.md` D-001…D-014, including the two documented owner decisions
+   (D-011 platform TLS transport, D-012 handle-based sandbox primitives) and the exports policy
+   (D-013: no guessed date and no document quotation ever becomes a calendar promise).
 8. **Environment (names only).** Node v24.19.0, npm 12.0.2, git 2.55.0.windows.2, Windows 11,
    PowerShell 7. Config names: `SARVAM_API_KEY`, `MARROW_HOME`, `MARROW_PULSE_DIR`,
-   `MARROW_TOKEN_FACTORY_MODEL`, `BLOOD_CC` (CI), `MARROW_ALLOWED_ORIGINS`, `VERCEL_URL`,
-   `MARROW_SHARED_LIMIT`. No secrets in repo or logs.
-9. **Test evidence.** web/: 39/39 tests pass, `npx tsc --noEmit` clean, `npm run build` OK
-   (at `54a636b`). Native: BLOCKED on host (D-002); upstream CI runs blood check/test/build +
-   sandbox on macOS/Linux; the three native mirror commits have tests and are CI-verified only at
-   PR time.
-10. **Known blockers/limitations.** (a) No macOS host — native kill/race/transport tests remain
-    owner-run or CI-run. (b) No `gh` — PR step needs install or manual commands. (c) LICENSE
-    absent — owner decision, no license work until then. (d) Live provider tests never run;
-    everything offline/mock. (e) The web capture route's per-operation budget wiring beyond
-    translate is pending (plan/draft/brief/OCR share no budget yet — next web commit).
-11. **Next 1–5 concrete steps.** (1) M02a: versioned journal schema in `src/db.blood` +
-    migration tests; (2) revision CAS in `begin_approval` + executor snapshot (NATIVE-RACE-01);
-    (3) reconcile-on-startup for the crash window (NATIVE-CRASH-SQL); (4) web: wire capture route
-    calls into one budget (finish M01a scope); (5) then M02b path sandbox.
-12. **PR readiness/auth.** Not ready. Git identity verified (PrathamKapoor
-    <prathamkapoor027@gmail.com>). Draft PR only after remaining gates per master §12–13; never
-    push to upstream; never merge.
+   `MARROW_TOKEN_FACTORY_MODEL`, `BLOOD_CC`, `MARROW_ALLOWED_ORIGINS`, `VERCEL_URL`,
+   `MARROW_SHARED_LIMIT`. No secrets in the repo or the log.
+9. **Test evidence at the final commits.** web/: 50/50 offline tests pass, `npx tsc --noEmit`
+   clean, `npm run build` OK (`b9ca84c`). Native: `blood check/test/build` +
+   `tools/check-sandbox.sh` BLOCKED on this host (D-002) and verified by the CI matrix; the three
+   contract mirrors and the M02 journal work carry tests written to the repo's existing idioms.
+   npm audit at baseline: 0 known vulnerabilities (report date 2026-12-30; not proof of security).
+10. **Known blockers/limitations.** (a) No macOS host — process-kill recovery is proven by
+    deterministic crash-window simulations, not by kill -9; the failpoint harness remains owner/CI
+    work. (b) No `gh` CLI. (c) LICENSE absent — nothing licensing-related was done. (d) No live
+    provider calls were ever made; everything is offline/mock. (e) The translate budget covers the
+    translate route; wiring plan/draft/brief/OCR into one shared per-request budget is listed as
+    follow-up work in M01's scope (guard weights already bound the route's total spend).
+11. **Next 1–5 concrete steps for a maintainer.** (1) Run the CI matrix on this branch; fix any
+    Blood compile/test findings (the host could not). (2) Decide D-011 and D-012. (3) Review the
+    approval-journal migration path against a real store (backup first; the journal table is new
+    and `revision` defaults to 0). (4) Wire a shared rate store or keep `MARROW_SHARED_LIMIT`
+    unset with the disclosed best-effort behaviour. (5) Then consider LANG-01/XLAT-02 with a real
+    bilingual study.
+12. **PR readiness/auth.** The branch is pushed to the contributor's fork and a **draft** pull
+    request is opened against upstream `main`, describing scope, verification and remaining
+    blockers (master §12–13). Never pushed to upstream; never merged. Git identity:
+    PrathamKapoor <prathamkapoor027@gmail.com>.

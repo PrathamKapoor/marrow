@@ -179,3 +179,31 @@ Append-only. One entry per decision, chronological. Author label is the contribu
   removes the product's purpose).
 - **Rollback:** n/a.
 - **Affected paths:** `src/files.blood`, `src/executor.blood`, docs.
+
+## D-013 — A calendar entry is a promise: exports only from certain readings (M05)
+- **When:** 2026-12-31 00:25 IST
+- **Context:** The .ics export could turn an ambiguous date (01/02/2027), a guessed reading, or a
+  quoted sentence from the document into a calendar event — a wrong reminder the visitor never
+  chose.
+- **Decision:** Only dated action lines whose date is `clear` become events; quotations under
+  "Also in the document" and the "Dates to check" section never do; CSV and JSON follow the same
+  rule and keep the document's own words in a separate field; the mailto draft is cut on a word
+  boundary and sized for percent-encoding. Reminders are off by default everywhere.
+- **Alternatives:** including guessed dates with a flag (rejected for calendars: a silent wrong
+  reminder is worse than a missing one; the CSV/JSON leave them out too for consistency).
+- **Rollback:** revert `ed8af15`.
+- **Affected paths:** `web/src/lib/exports.ts`, `web/src/components/Pane.tsx`.
+
+## D-014 — Campaign scope ends where a maintainer's must begin (final)
+- **When:** 2026-12-31 00:35 IST
+- **Context:** The campaign's remaining items — platform TLS transport, handle-based sandbox
+  primitives, LANG-01 detection, XLAT-02/LIVE-02 semantic validation with a real bilingual study,
+  the DOC-02 corpus, signed releases, build provenance, LICENSE, a shared rate store, and UX-03's
+  a11y test runner — each need either a maintainer's decision, a resource this campaign lacks (a
+  Mac, real documents, browser automation), or dependency/packaging changes beyond an independent
+  contribution's safe scope.
+- **Decision:** Record them as named remaining work in the ledger and handoff rather than
+  half-implementing them; every one cites what blocks it. The draft PR states this scope honestly.
+- **Alternatives:** stub implementations to inflate the ledger (rejected: fabricated closure).
+- **Rollback:** n/a.
+- **Affected paths:** docs.
