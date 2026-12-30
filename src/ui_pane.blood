@@ -173,7 +173,7 @@ priv fn draw_dock(card: Card, waiting: bool, mut v: ui.View<Msg>) {
             v.text_box("target", card.target, .Fill, .Hug, target)
         }
         v.button_box("dismiss", "Dismiss", .Hug, tall, dismiss, .Skip { id: card.id })
-        v.button_box("approve", "Approve ⌘↵", .Hug, tall, approve, .Approve { id: card.id })
+        v.button_box("approve", keys("Approve ⌘↵"), .Hug, tall, approve, .Approve { id: card.id })
     }
 }
 

@@ -1,5 +1,6 @@
-/// Plays speech through the Mac's own `afplay`. Its one file is a sound buffer in Marrow's data folder,
-/// replaced by each piece and removed after it. It can't reach a user's file: no path comes from outside.
+/// Plays speech through the Mac's own `afplay`, or what platform.blood names elsewhere. Its one file is
+/// a sound buffer in Marrow's data folder, replaced by each piece and removed after it. It can't reach a
+/// user's file: no path comes from outside.
 namespace marrow
 
 pub const AFPLAY: str = "/usr/bin/afplay"
@@ -31,11 +32,11 @@ priv fn is_stopped(stops: std.sync.Channel<()>) -> bool { !(stops.try_recv() is 
 priv fn play_file(path: str, program: str, wav: Vec<u8>, stops: std.sync.Channel<()>) -> bool needs { std.sys.Fs, std.sys.Process } fails { AppError } {
     // It may have come while the piece was being made.
     if is_stopped(stops) { return false }
+    if program.is_empty() { fail AppError.Io { path: "a sound player", detail: "install one of: ${std.text.join(player_names(std.os.target()), ", ")}" } }
     // Atomic, so another Marrow still playing the old file isn't cut off.
     std.sys.Fs.write_atomic(path, wav) catch { e => fail io_error(path, e) }
     defer { let _ = try std.sys.Fs.remove(path) }
-    let cmd = std.sys.command(program)
-    std.sys.arg(mut cmd, path)
+    let cmd = player_command(program, path)
     let quiet = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true }
     let child = std.sys.spawn_io(cmd, quiet) catch { e => fail io_error(program, e) }
     loop {

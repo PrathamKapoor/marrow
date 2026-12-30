@@ -1,0 +1,138 @@
+/// What differs between macOS, Linux and Windows. The choices are plain functions of the system's name,
+/// so the tests on one machine cover all three. macOS keeps the values it always had.
+namespace marrow
+
+/// Shown off macOS when no window opens, so nobody is left with a bare exit status.
+pub const NO_WINDOW: str = "marrow: the window couldn't open here. The queue works without it:\n  marrow capture \"<prompt>\" | list | approve <id> | skip <id> | undo <id>\nOr use the browser preview: https://marrow-rushil.vercel.app/\nREADME.md, \"Running on Linux & Windows\", lists what the window needs."
+
+// --- Folders ---
+
+pub fn home_variable(os: std.os.Os) -> str { if os is .Windows { "USERPROFILE" } else { "HOME" } }
+
+/// The variable that names the folder for app data, where the system has one.
+pub fn data_variable(os: std.os.Os) -> str {
+    match os {
+        .Windows => "APPDATA"
+        .Linux => "XDG_DATA_HOME"
+        _ => ""
+    }
+}
+
+/// `given` is what `data_variable` held. One that isn't a full path is ignored, as the XDG rules ask.
+pub fn default_data_dir(os: std.os.Os, home: str, given: str) -> str {
+    let base = slashed(os, given)
+    let usable = std.path.is_abs_in(flavor(os), base)
+    match os {
+        .Windows => std.path.join(if usable { base } else { std.path.join(home, "AppData/Roaming") }, "marrow")
+        .Linux => std.path.join(if usable { base } else { std.path.join(home, ".local/share") }, "marrow")
+        _ => std.path.join(home, "Library/Application Support/Marrow")
+    }
+}
+
+// --- Paths ---
+
+pub fn flavor(os: std.os.Os) -> std.path.PathFlavor { if os is .Windows { .Windows } else { .Posix } }
+
+/// `path` with `/` between its parts. Everything past this point compares paths by `/`, and Windows
+/// takes it too. Elsewhere a `\` is part of a name, so nothing changes.
+pub fn slashed(os: std.os.Os, path: str) -> str {
+    if !(os is .Windows) { return path.clone() }
+    path.replace("\\\\?\\", "").replace("\\", "/")
+}
+
+/// Names Windows reads as another file: `x.` and `x ` are `x`, `x:y` is a stream inside `x`, and
+/// `APPDAT~1` is `AppData`. `inner` is a path below the home folder, in lower case.
+pub fn is_windows_trap(inner: str) -> bool {
+    if inner == "appdata" || inner.starts_with("appdata/") || inner.contains(":") { return true }
+    for part in inner.split("/") {
+        if part.ends_with(".") || part.ends_with(" ") { return true }
+        for digit in 1..10 { if part.contains("~$digit") { return true } }
+    }
+    false
+}
+
+// --- Shortcuts ---
+
+/// A label written for the Mac. `pkg/ui` already takes Ctrl for ⌘ on the other two.
+pub fn keys_for(os: std.os.Os, label: str) -> str {
+    if os is .MacOs { return label.clone() }
+    label.replace("⌘↵", "Ctrl+Enter").replace("⌘", "Ctrl+")
+}
+
+pub fn keys(label: str) -> str { keys_for(std.os.target(), label) }
+
+/// The status strip's shortcuts while a draft is open. Spelled-out Ctrl is wide enough to push the `?`
+/// button out of the smallest window, so off the Mac the strip has two and the `?` card has them all.
+pub fn draft_hint(os: std.os.Os) -> str {
+    keys_for(os, if os is .MacOs { "⌘↵ approve  ·  ⌘D dismiss  ·  ⌘↑↓ select  ·  ⌘N new" } else { "⌘↵ approve  ·  ⌘D dismiss" })
+}
+
+// --- Programs ---
+
+/// Programs that can play a WAV file, best first. macOS always has `AFPLAY`.
+pub fn player_names(os: std.os.Os) -> Vec<str> {
+    match os {
+        .Linux => ["pw-play", "paplay", "aplay", "mpv"]
+        .Windows => ["powershell", "ffplay"]
+        _ => []
+    }
+}
+
+/// `SoundPlayer` is given a bare name and finds it in the working folder, so no path is ever part of a script.
+priv const PLAY_SCRIPT: str = "$$ErrorActionPreference='Stop'; (New-Object System.Media.SoundPlayer (Join-Path $$PWD.ProviderPath 'playback.wav')).PlaySync()"
+
+/// Plays the WAV file at `path`, whose name is `playback.wav`, with one of `player_names`.
+pub fn player_command(program: str, path: str) -> std.sys.Command {
+    let cmd = std.sys.command(program)
+    let name = std.text.ascii_lower_str(last_part(slashed(std.os.target(), program)))
+    if name.starts_with("powershell") {
+        cmd.cwd = std.path.parent(path) ?? ""
+        for a in ["-NoProfile", "-NonInteractive", "-Command", PLAY_SCRIPT] { std.sys.arg(mut cmd, a) }
+        return cmd
+    }
+    if name.starts_with("ffplay") { for a in ["-nodisp", "-autoexit"] { std.sys.arg(mut cmd, a) } }
+    std.sys.arg(mut cmd, path)
+    cmd
+}
+
+/// File pickers for Linux, best first. macOS and Windows have their own through `ui.desktop`.
+pub fn dialog_names(os: std.os.Os) -> Vec<str> { if os is .Linux { ["zenity", "kdialog"] } else { [] } }
+
+pub service FileDialog {
+    /// Asks for one file with one of `types`. `None` when the person cancels.
+    fn pick(types: [str]) -> Option<str> fails { AppError };
+}
+
+/// `program` is one of `dialog_names`, or empty when none is installed.
+/// shortcut: the window stands still while the picker is open; ask from a worker if that bothers anyone.
+pub layer FileDialogLive(program: str): FileDialog needs { std.sys.Process } {
+    fn pick(types: [str]) -> Option<str> fails { AppError } { ask_for_file(program, types)? }
+}
+
+priv const PICKER: str = "a file picker"
+
+pub fn dialog_command(program: str, types: [str]) -> std.sys.Command {
+    let patterns: Vec<str> = []
+    // Linux tells `.pdf` and `.PDF` apart.
+    for t in types { patterns.push("*.$t"); patterns.push("*.${std.text.ascii_upper_str(t)}") }
+    let wanted = std.text.join(patterns, " ")
+    let cmd = std.sys.command(program)
+    let args: Vec<str> = if last_part(program) == "kdialog" { ["--title", "Attach a file", "--getopenfilename", ".", wanted] }
+        else { ["--file-selection", "--title=Attach a file", "--file-filter=$wanted"] }
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd
+}
+
+priv fn ask_for_file(program: str, types: [str]) -> Option<str> needs { std.sys.Process } fails { AppError } {
+    if program.is_empty() { fail AppError.Io { path: PICKER, detail: "install zenity or kdialog, or run: marrow capture --file <path> \"<prompt>\"" } }
+    let out = std.sys.run_bytes(dialog_command(program, types), 0) catch { e => fail AppError.Io { path: program.clone(), detail: std.text.show(e) } }
+    match out.status {
+        .Code { code } if code == 0 => {}
+        // Both answer 1 when the person cancels.
+        .Code { code } if code == 1 => return .None
+        _ => fail AppError.Io { path: program.clone(), detail: "it stopped without an answer" }
+    }
+    let text = std.bytes.to_str(out.stdout) catch { _ => fail AppError.Io { path: PICKER, detail: "the file's name isn't UTF-8" } }
+    let picked = if text.ends_with("\n") { text[0..text.len() - 1].clone() } else { text.clone() }
+    if picked.is_empty() { .None } else { .Some(picked) }
+}

@@ -54,7 +54,7 @@ priv fn draw_help(mut v: ui.View<Msg>) {
                 }
                 for i in 0..HELP_STEPS.len() { draw_help_step(HELP_STEPS[i], i, mut v) }
                 rule(mut v, "keys_rule")
-                v.text_box("keys", "⌘D dismiss  ·  ⌘↑↓ select  ·  ⌘N new task  ·  Esc close", .Fill, .Hug, text_style(mut v, small(), MUTED))
+                v.text_box("keys", keys("⌘D dismiss  ·  ⌘↑↓ select  ·  ⌘N new task  ·  Esc close"), .Fill, .Hug, text_style(mut v, small(), MUTED))
             }
         }
     }
@@ -71,6 +71,6 @@ priv fn draw_help_step(step: HelpStep, ix: u64, mut v: ui.View<Msg>) {
             v.text_box("title", step.title, .Fill, .Hug, text_style(mut v, strong(), TEXT))
             v.text_box("body", step.words, .Fill, .Hug, muted)
         }
-        if !step.keys.is_empty() { v.text("keys", step.keys, muted) }
+        if !step.keys.is_empty() { v.text("keys", keys(step.keys), muted) }
     }
 }

@@ -7,20 +7,26 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln(USAGE)
             return 2
         }
-        let home = std.sys.Env.var("HOME") ?? ""
+        let os = std.os.target()
+        let home = slashed(os, std.sys.Env.var(home_variable(os)) ?? "")
         if home.is_empty() {
-            std.sys.Stdio.eprintln("HOME is not set")
+            std.sys.Stdio.eprintln("${home_variable(os)} is not set")
             return 2
         }
-        let data_dir = std.sys.Env.var("MARROW_HOME") ?? std.path.join(home, "Library/Application Support/Marrow")
+        let app_data = std.sys.Env.var(data_variable(os)) ?? ""
+        let data_dir = slashed(os, std.sys.Env.var("MARROW_HOME") ?? default_data_dir(os, home, app_data))
         provide { DbLive(std.path.join(data_dir, "marrow.db")) } {
             match command {
                 .Ui => {
                     let key = std.sys.Env.var("SARVAM_API_KEY") ?? ""
                     let pulse_dir = std.sys.Env.var("MARROW_PULSE_DIR") ?? "~/Downloads"
                     let settings = Settings { home: home.clone(), data_dir: data_dir.clone(), has_key: !key.is_empty(), pulse_dir }
-                    provide { ui.WindowHost, ui.desktop.Host.Live, http.ClientFetch(http.ClientFetchConfig.default()), FsReadLive(home), FsWriteLive(home, data_dir) } {
-                        provide { SarvamLive(key), DocAiLive(key), SaarasLive(key), TokenFactoryLive(key, fast_model()), PrismLive(key), TranslateLive(key), BulbulLive(key), PlayerLive(data_dir, AFPLAY) } { run_window(move settings) }
+                    provide { ui.WindowHost, ui.desktop.Host.Live, FileDialogLive(first_installed(dialog_names(os))), http.ClientFetch(http.ClientFetchConfig.default()), FsReadLive(home), FsWriteLive(home, data_dir) } {
+                        provide { SarvamLive(key), DocAiLive(key), SaarasLive(key), TokenFactoryLive(key, fast_model()), PrismLive(key), TranslateLive(key), BulbulLive(key), PlayerLive(data_dir, player_program(os)) } {
+                            let code = run_window(move settings)
+                            if code == OPEN_FAILED && !(os is .MacOs) { std.sys.Stdio.eprintln(NO_WINDOW) }
+                            code
+                        }
                     }
                 }
                 .Capture { prompt, file } => {
@@ -64,7 +70,7 @@ pub fn main() -> u8 {
                         std.sys.Stdio.eprintln("SARVAM_API_KEY is not set")
                         return 2
                     }
-                    provide { http.ClientFetch(http.ClientFetchConfig.default()), PlayerLive(data_dir, AFPLAY) } {
+                    provide { http.ClientFetch(http.ClientFetchConfig.default()), PlayerLive(data_dir, player_program(os)) } {
                         provide { TranslateLive(key), BulbulLive(key) } { run_speak(id, lang) }
                     }
                 }
@@ -80,4 +86,14 @@ pub fn main() -> u8 {
 priv fn fast_model() -> str needs { std.sys.Env } {
     let given = (std.sys.Env.var("MARROW_TOKEN_FACTORY_MODEL") ?? "").trim()
     if given.is_empty() { FAST_MODEL } else { given }
+}
+
+priv fn player_program(os: std.os.Os) -> str needs { std.sys.Env, std.sys.Fs } {
+    if os is .MacOs { AFPLAY.clone() } else { first_installed(player_names(os)) }
+}
+
+/// The full path of the first of `names` on `PATH`, or "" when there is none.
+priv fn first_installed(names: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs } {
+    for name in names { if std.sys.which(name, .BinaryOnly) is .Some(path) { return path } }
+    ""
 }

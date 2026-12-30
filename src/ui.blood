@@ -1,4 +1,4 @@
-/// The macOS window: the rail, the open draft and a status strip. The panes are in ui_rail.blood
+/// The window: the rail, the open draft and a status strip. The panes are in ui_rail.blood
 /// and ui_pane.blood, and DESIGN.md has the reasons.
 /// A worker task does all network calls, so the window never waits on one.
 namespace marrow
@@ -47,7 +47,7 @@ priv fn run_capture_job(job: Job, out: std.sync.Sink<JobEvent>, home: str, previ
 /// Opens the window and returns its exit status. A capture still running when the window closes is
 /// finished first, so its draft isn't lost.
 pub fn run_window(move settings: Settings) -> u8
-    needs { FsRead, FsWrite, SarvamApi, TokenFactory, Prism, Translate, DocAi, Saaras, Bulbul, Player, Db, std.sys.Clock, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host }
+    needs { FsRead, FsWrite, SarvamApi, TokenFactory, Prism, Translate, DocAi, Saaras, Bulbul, Player, Db, std.sys.Clock, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host, FileDialog }
 {
     let jobs = std.sync.Channel.new<Work>(WORKERS)
     let events = std.sync.Channel.new<JobEvent>(8)
@@ -80,11 +80,11 @@ pub fn run_window(move settings: Settings) -> u8
 }
 
 priv const TICK_SECONDS: i64 = 30
-priv const OPEN_FAILED: u8 = 2
+pub const OPEN_FAILED: u8 = 2
 
 /// `ui.app.run` with a smallest window size, which it has no argument for.
 priv fn show_window(mut state: State, jobs: std.sync.Channel<Work>, events: std.sync.Channel<JobEvent>, stops: std.sync.Channel<()>) -> u8
-    needs { FsWrite, Db, std.sys.Clock, ui.WindowHost, ui.desktop.Host }
+    needs { FsWrite, Db, std.sys.Clock, ui.WindowHost, ui.desktop.Host, FileDialog }
 {
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
@@ -294,8 +294,8 @@ priv fn draw_status(s: State, mut v: ui.View<Msg>) {
             badge(mut v, "ERR", AMBER_FILL, AMBER)
             v.text_box("problem", problem, .Fill, .Hug, error)
         } else { v.text_box("notice", s.notice ?? "", .Fill, .Hug, safe) }
-        if s.selected is .Some(_) { v.text("hint", "⌘↵ approve  ·  ⌘D dismiss  ·  ⌘↑↓ select  ·  ⌘N new", muted) }
-        else if !s.cards.is_empty() { v.text("hint", "⌘↓ select", muted) }
+        if s.selected is .Some(_) { v.text("hint", draft_hint(std.os.target()), muted) }
+        else if !s.cards.is_empty() { v.text("hint", keys("⌘↓ select"), muted) }
         draw_help_button(mut v)
     }
 }

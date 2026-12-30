@@ -231,7 +231,7 @@ priv fn plan_action(plan: Plan, home: str) -> Action needs { FsRead } fails { Ap
     // Checked before looking at the disk, so a bad plan can't probe other folders. `home` itself is
     // fine as a folder to move into.
     if !is_movable_path(dst, home) && dst != std.path.normalize(home) { fail AppError.Refused { path: dst } }
-    if plan.dst.ends_with("/") || FsRead.kind_of(dst)? is .Folder {
+    if slashed(std.os.target(), plan.dst).ends_with("/") || FsRead.kind_of(dst)? is .Folder {
         let parts = src.split("/")
         dst = std.path.join(dst, parts[parts.len() - 1])
     }
@@ -247,6 +247,7 @@ priv fn has_control_bytes(text: str) -> bool {
 }
 
 priv fn absolute_path(path: str, home: str) -> str {
-    let full = if path.starts_with("~/") { "$home/${path[2..path.len()]}" } else { path.clone() }
+    let given = slashed(std.os.target(), path)
+    let full = if given.starts_with("~/") { "$home/${given[2..given.len()]}" } else { given }
     std.path.normalize(full)
 }

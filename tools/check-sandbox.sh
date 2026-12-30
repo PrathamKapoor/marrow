@@ -3,12 +3,15 @@
 # not compile, so this checks a throwaway copy of the app with a forbidden function added.
 set -eu
 blood="${BLOOD:-$HOME/.blood/bin/blood}"
+# A Blood built from source, the only kind on Windows, is on PATH instead.
+[ -x "$blood" ] || blood=$(command -v blood) || { echo "FAIL: blood not found; set BLOOD to its path"; exit 1; }
 app=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp -R "$app/package.blood" "$app/package.lock" "$app/src" "$tmp/"
 mkdir "$tmp/.blood"
 # Only the fetched packages: a build running at the same time rewrites the rest.
+[ -d "$app/.blood/pkgs" ] || { echo "FAIL: run \`blood check\` once first, to fetch the packages"; exit 1; }
 cp -R "$app/.blood/pkgs" "$tmp/.blood/"
 cd "$tmp"
 
@@ -22,8 +25,9 @@ only_in() {
 only_in 'FsWrite\.' executor
 only_in 'needs \{[^}]*FsWrite' 'executor|cli|ui|ui_state'
 only_in 'std\.sys\.Fs([^a-zA-Z]|$)' 'files|main|db|playback'
-# playback.blood starts `afplay` on a sound file of its own, and nothing else may start a program.
-only_in 'std\.sys\.(Process|command|spawn)' playback
+# playback.blood plays a sound file of its own, platform.blood opens Linux's file picker, and nothing
+# else may start a program.
+only_in 'std\.sys\.(Process|command|spawn|run)' 'playback|platform'
 
 "$blood" check >/dev/null || { echo "FAIL: the app itself doesn't check"; exit 1; }
 

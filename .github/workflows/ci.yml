@@ -1,0 +1,65 @@
+# Builds and tests Marrow on macOS and Linux with the pinned Blood 0.0.20.
+#
+# There is no Windows job. Blood 0.0.20 published archives for macOS arm64, Linux x86-64 and Linux arm64
+# only. Windows support is experimental, and the compiler has to be built from source in several stages
+# (docs/windows-bootstrap.md in the Blood repo). Add windows-latest here once the pinned version has a
+# Windows archive.
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # `ui` needs Clang 19 or newer on Linux. The window's own packages are left out on purpose: the
+      # build works without them, and the last step checks what a machine without a window is told.
+      - name: Install Clang 19
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends clang-19 lld-19 sqlite3
+          echo "BLOOD_CC=clang-19" >> "$GITHUB_ENV"
+
+      # The installer checks the archive against the release's SHA-256 list before unpacking it.
+      - name: Install Blood 0.0.20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.20/tools/install/install.sh -o "$RUNNER_TEMP/install-blood.sh"
+          sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.20
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - run: blood check
+      - run: blood test
+      - run: bash tools/check-sandbox.sh
+      - run: blood build
+
+      - name: Use the queue without a key
+        run: |
+          sh examples/seed-demo.sh
+          export MARROW_HOME="$HOME/Marrow Demo"
+          ./marrow approve 2
+          ./marrow approve 1
+          ./marrow undo 1
+          ./marrow list
+
+      - name: Without a window, `marrow ui` says what to use instead
+        if: runner.os == 'Linux'
+        run: |
+          code=0
+          MARROW_HOME="$HOME/Marrow Demo" timeout 60 ./marrow ui 2> "$RUNNER_TEMP/ui.txt" || code=$?
+          cat "$RUNNER_TEMP/ui.txt"
+          test "$code" -eq 2
+          grep -q marrow-rushil.vercel.app "$RUNNER_TEMP/ui.txt"

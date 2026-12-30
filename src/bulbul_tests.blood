@@ -95,6 +95,7 @@ test "speaking stops at the piece that was stopped" {
 
 // Real programs in a real folder, because no mock can show that a sound is cut off or its file removed.
 test "the player waits for the sound, cuts it off on a stop, and leaves no file behind" {
+    if std.os.target() is .Windows { return }
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("marrow")?
         defer std.r#test.TempDir.close(move t)?

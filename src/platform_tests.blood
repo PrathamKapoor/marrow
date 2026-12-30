@@ -1,0 +1,79 @@
+/// All three systems' choices, checked on whichever one runs the tests.
+namespace marrow
+
+priv const WIN_HOME: str = "C:\\Users\\me"
+
+test "each system keeps its data where its other apps do, and macOS where it always was" {
+    for case in [
+        (std.os.Os.MacOs, "/Users/me", "", "/Users/me/Library/Application Support/Marrow"),
+        // The Mac never looks at the variable.
+        (.MacOs, "/Users/me", "/x", "/Users/me/Library/Application Support/Marrow"),
+        (.Linux, "/home/me", "", "/home/me/.local/share/marrow"),
+        (.Linux, "/home/me", "/data/me", "/data/me/marrow"),
+        (.Linux, "/home/me", "relative", "/home/me/.local/share/marrow"),
+        (.Windows, "C:/Users/me", "", "C:/Users/me/AppData/Roaming/marrow"),
+        (.Windows, "C:/Users/me", "D:\\Roaming", "D:/Roaming/marrow"),
+    ] {
+        assert default_data_dir(case.0, case.1, case.2) == case.3
+    }
+    assert home_variable(.MacOs) == "HOME" && home_variable(.Linux) == "HOME" && home_variable(.Windows) == "USERPROFILE"
+}
+
+test "on Windows a file can't leave the home folder or reach a protected one, however the path is spelled" {
+    for path in ["C:\\Users\\me\\Bills\\a.pdf", "C:/Users/me/a.pdf", "\\\\?\\C:\\Users\\me\\a.pdf", "C:\\Users\\me\\x\\..\\a.pdf"] {
+        assert is_movable_on(.Windows, path, WIN_HOME)
+    }
+    for path in [
+        "C:\\Users\\you\\a.pdf", "C:\\Users\\me\\..\\you\\a.pdf", "C:\\Users\\me/..\\you\\a.pdf", "C:\\Users\\me2\\a.pdf", "D:\\a.pdf", "C:\\Users\\me",
+        "C:\\Users\\me\\AppData\\a.pdf", "C:\\Users\\me\\APPDATA\\a.pdf", "C:\\Users\\me\\AppData.\\a.pdf", "C:\\Users\\me\\AppData \\a.pdf", "C:\\Users\\me\\APPDAT~1\\a.pdf",
+        "C:\\Users\\me\\.ssh\\a.pdf", "C:\\Users\\me\\Bills\\.git\\a.pdf", "C:\\Users\\me\\a.pdf:hidden",
+    ] {
+        assert !is_movable_on(.Windows, path, WIN_HOME)
+    }
+}
+
+test "a backslash is only a separator on Windows" {
+    assert slashed(.Windows, "\\\\?\\C:\\a\\b") == "C:/a/b"
+    for os in [std.os.Os.MacOs, .Linux] {
+        assert slashed(os, "/Users/me/a\\b") == "/Users/me/a\\b"
+        assert is_movable_on(os, "/Users/me/a\\..\\b:c~1.", "/Users/me")
+        assert !is_movable_on(os, "/Users/me/Library/a", "/Users/me")
+    }
+}
+
+test "shortcuts read as Ctrl off the Mac and stay as they are on it" {
+    let hint = "Approve ⌘↵  ·  ⌘↑↓ select  ·  ⌘N new"
+    assert keys_for(.MacOs, hint) == hint
+    for os in [std.os.Os.Linux, .Windows] { assert keys_for(os, hint) == "Approve Ctrl+Enter  ·  Ctrl+↑↓ select  ·  Ctrl+N new" }
+}
+
+test "each player and file picker gets the arguments it understands" {
+    assert player_names(.MacOs).is_empty() && player_names(.Linux) == ["pw-play", "paplay", "aplay", "mpv"]
+    for program in [AFPLAY, "/usr/bin/pw-play", "/usr/bin/aplay"] {
+        let cmd = player_command(program, "/data/playback.wav")
+        assert cmd.program == program && cmd.args == ["/data/playback.wav"] && cmd.cwd.is_empty()
+    }
+    // The folder's name must not end up inside the script.
+    let shell = player_command("powershell.exe", "C:/it's $$me/playback.wav")
+    assert shell.cwd == "C:/it's $$me" && shell.args.len() == 4 && !shell.args[3].contains("it's") && shell.args[3].contains("$$PWD.ProviderPath")
+
+    let zenity = dialog_command("/usr/bin/zenity", ["pdf", "wav"])
+    assert zenity.args == ["--file-selection", "--title=Attach a file", "--file-filter=*.pdf *.PDF *.wav *.WAV"]
+    let kdialog = dialog_command("/usr/bin/kdialog", ["pdf"])
+    assert kdialog.args == ["--title", "Attach a file", "--getopenfilename", ".", "*.pdf *.PDF"]
+}
+
+// Real programs again: `echo` answers like a picker, and `false` like one the person cancelled.
+test "the picker takes the printed path, treats a cancel as no file, and says what to install" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host } {
+        provide { FileDialogLive("/bin/echo") } { assert FileDialog.pick(["pdf"])? == .Some("--file-selection --title=Attach a file --file-filter=*.pdf *.PDF") }
+        provide { FileDialogLive("/usr/bin/false") } { assert FileDialog.pick(["pdf"])? is .None }
+        for program in ["", "/no/such/picker"] {
+            provide { FileDialogLive(program) } {
+                let got: Result<Option<str>, AppError> = try FileDialog.pick(["pdf"])
+                assert got.err() is .Some(AppError.Io { .. })
+            }
+        }
+    }
+}

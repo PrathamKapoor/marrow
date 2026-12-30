@@ -45,7 +45,7 @@ pub enum Msg {
     TypedPrompt(str),
     /// What is typed in one draft's Refine field. It carries the draft, so it can never be sent about another.
     TypedAsk { id: i64, text: str },
-    /// Opens Finder's own picker.
+    /// Opens the system's own picker.
     Attach,
     Detach,
     /// Puts the open draft away to start a new task.
@@ -190,7 +190,7 @@ pub fn open_state(move settings: Settings) -> State needs { Db, std.sys.Clock } 
 }
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.sync.Channel<Work>, events: std.sync.Channel<JobEvent>, stops: std.sync.Channel<()>)
-    needs { FsWrite, Db, std.sys.Clock, ui.desktop.Host }
+    needs { FsWrite, Db, std.sys.Clock, ui.desktop.Host, FileDialog }
 {
     let before = s.selected
     match move msg {
@@ -239,16 +239,22 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, jobs: std.syn
 
 priv const FILE_TYPES: [str; 7] = ["pdf", "png", "jpg", "jpeg", "wav", "mp3", "m4a"]
 
-/// Asks Finder for a file to start a new task with. Cancelling changes nothing.
-priv fn attach(mut s: State, mut cmds: ui.Cmds<Msg>) needs { ui.desktop.Host } {
+/// Asks Finder for a file to start a new task with, or the picker of the system it runs on.
+/// Cancelling changes nothing.
+priv fn attach(mut s: State, mut cmds: ui.Cmds<Msg>) needs { ui.desktop.Host, FileDialog } {
     quiet(mut s)
     let types: Vec<str> = []
     for t in FILE_TYPES { types.push(t.clone()) }
     let picked = ui.desktop.Host.open_files(ui.desktop.OpenFileOptions { title: .Some("Attach a file"), prompt: .Some("Attach"), allowed_extensions: move types }) catch {
+        // `ui.desktop` has no picker on Linux.
+        ui.desktop.Error.Unsupported => {
+            let asked = FileDialog.pick(FILE_TYPES) catch { e => { s.problem = .Some(error_line(e)); return } }
+            if asked is .Some(path) { .Some([path]) } else { .None }
+        }
         e => { s.problem = .Some("Couldn't open the file picker: ${std.text.show(e)}"); return }
     }
     if picked is .Some(paths) && !paths.is_empty() {
-        s.file = paths[0].clone()
+        s.file = slashed(std.os.target(), paths[0])
         s.selected = .None
         cmds.focus(prompt_field())
     }

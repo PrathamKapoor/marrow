@@ -43,17 +43,24 @@ pub layer FsWriteLive(home: str, data_dir: str): FsWrite needs { std.sys.Fs } {
 
 /// Whether `path` is inside `root` once `.` and `..` are folded.
 pub fn is_inside(path: str, root: str) -> bool {
-    std.path.normalize(path).starts_with("${std.path.normalize(root)}/")
+    clean_path(path).starts_with("${clean_path(root)}/")
 }
+
+/// `path` with `.` and `..` folded and `/` between its parts.
+pub fn clean_path(path: str) -> str { std.path.normalize(slashed(std.os.target(), path)) }
 
 /// Whether the app may move a file from or to `path`: in `home`, but not in `Library` or anything
 /// hidden, where a new file could change how the Mac or a shell behaves.
-pub fn is_movable_path(path: str, home: str) -> bool {
-    if !is_inside(path, home) { return false }
-    // Lower-cased because macOS volumes usually ignore case.
-    let clean = std.text.ascii_lower_str(std.path.normalize(path))
-    let root = std.path.normalize(home)
+pub fn is_movable_path(path: str, home: str) -> bool { is_movable_on(std.os.target(), path, home) }
+
+pub fn is_movable_on(os: std.os.Os, path: str, home: str) -> bool {
+    let full = std.path.normalize(slashed(os, path))
+    let root = std.path.normalize(slashed(os, home))
+    if !full.starts_with("$root/") { return false }
+    // Lower-cased because macOS volumes usually ignore case, and Windows ones too.
+    let clean = std.text.ascii_lower_str(full)
     let inner: view str = clean[root.len() + 1..clean.len()]
+    if os is .Windows && is_windows_trap(inner) { return false }
     if inner == "library" || inner.starts_with("library/") { return false }
     !inner.starts_with(".") && !inner.contains("/.")
 }
@@ -82,7 +89,7 @@ priv fn path_kind(path: str) -> PathKind needs { std.sys.Fs } fails { AppError }
 
 /// `path` with symbolic links followed, so a link can't lead a change out of its folder.
 priv fn real_path(path: str) -> str needs { std.sys.Fs } fails { AppError } {
-    std.sys.Fs.resolve(path) catch { e => fail io_error(path, e) }
+    slashed(std.os.target(), std.sys.Fs.resolve(path) catch { e => fail io_error(path, e) })
 }
 
 priv fn read_file_in(home: str, path: str) -> Vec<u8> needs { std.sys.Fs } fails { AppError } {
@@ -114,8 +121,9 @@ priv fn list_files_in(home: str, dir: str) -> Vec<str> needs { std.sys.Fs } fail
 
 /// `path` as an absolute path or one starting with `~/`, read from the working directory otherwise.
 pub fn from_working_dir(path: str) -> str needs { std.sys.Fs } fails { AppError } {
-    if path.starts_with("/") || path.starts_with("~/") { return path.clone() }
-    std.path.join(real_path(".")?, path)
+    let given = slashed(std.os.target(), path)
+    if std.path.is_abs_in(std.path.host_flavor(), given) || given.starts_with("~/") { return given }
+    std.path.join(real_path(".")?, given)
 }
 
 priv fn make_parent(path: str) needs { std.sys.Fs } fails { AppError } {

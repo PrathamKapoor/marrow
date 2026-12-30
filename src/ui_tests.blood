@@ -15,6 +15,11 @@ priv fn queue(title: str, action: Action) -> i64 needs { Db } fails { AppError }
     Db.insert_item(NewItem { source: .Capture, raw_input: "x", doc_extract: .None, source_path: .None, draft_title: title.clone(), draft_body: "Body", action: action.clone() })?
 }
 
+/// Stands in for zenity and kdialog. Never asked unless `ui.desktop` has no picker.
+priv layer DialogPicks(path: str): FileDialog {
+    fn pick(_types: [str]) -> Option<str> fails { AppError } { if path.is_empty() { .None } else { .Some(path.clone()) } }
+}
+
 /// Sends one message through `update` with channels nobody else uses. True when it asked for the sound to stop.
 priv fn stops_after(mut s: State, move msg: Msg) -> bool needs { FsWrite, Db, std.sys.Clock } {
     let stops = std.sync.Channel.new<()>(1)
@@ -23,7 +28,7 @@ priv fn stops_after(mut s: State, move msg: Msg) -> bool needs { FsWrite, Db, st
     let events = std.sync.Channel.new<JobEvent>(1)
     let cmds = ui.Cmds.new<Msg>()
     // Its file picker is one the person always cancels.
-    provide { ui.desktop.Host.Memory } { update(mut s, move msg, mut cmds, jobs, events, stops) }
+    provide { ui.desktop.Host.Memory, DialogPicks("") } { update(mut s, move msg, mut cmds, jobs, events, stops) }
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move events)
     stops.try_recv() is .Ok(_)
@@ -498,9 +503,23 @@ test "a row scrolled under the tabs can't be clicked through them" {
 
 // --- Attaching and refining ---
 
+test "where the system has no picker, Attach asks the dialog program and keeps its file" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), ui.desktop.Host.Memory } {
+            let s = open_state(settings(true))
+            let cmds = ui.Cmds.new<Msg>()
+            for path in ["", LONG_PATH] {
+                ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(ui.desktop.Error.Unsupported))
+                provide { DialogPicks(path) } { attach(mut s, mut cmds) }
+                assert s.file == path && s.problem is .None
+            }
+        }
+    }
+}
+
 test "Attach starts a new task with the file Finder gave, and cancelling changes nothing" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed } {
-        provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data"), ui.desktop.Host.Memory } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data"), ui.desktop.Host.Memory, DialogPicks("") } {
             let id = queue("one", .SaveDraft)?
             let s = open_state(settings(true))
             send(mut s, .Select { id })
@@ -562,7 +581,7 @@ test "a refinement holds the draft until its new words land, and Approve writes 
 }
 
 test "the new words land with the buttons held, and stop the old ones being read out" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, ui.desktop.Host.Memory, DialogPicks("") } {
         provide { DbLive("/data/marrow.db"), FsWriteLive(HOME, "/data") } {
             let id = queue("Letter", .SaveDraft)?
             let s = open_state(settings(true))

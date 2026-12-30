@@ -23,7 +23,7 @@ Procrastination is an activation-energy problem, not a to-do list problem. `marr
 
 ## Try it in a minute
 
-You need an Apple Silicon Mac with macOS 15 or later and Blood `0.0.20`. The sample queue needs no API key.
+You need an Apple Silicon Mac with macOS 15 or later and Blood `0.0.20`. For other systems, see [Running on Linux & Windows](#running-on-linux--windows). The sample queue needs no API key.
 
 ```sh
 blood build
@@ -38,7 +38,7 @@ Drafting, refining, other languages and `Listen` call Sarvam, so they need `SARV
 Check the claims below:
 
 ```sh
-blood test                    # 113 tests, all offline
+blood test                    # 120 tests, all offline
 bash tools/check-sandbox.sh   # 10 checks that only the executor can write drafts or move files
 ```
 
@@ -103,15 +103,75 @@ npm run dev
 - **Sarvam Translate Client (`src/translate.blood`)** calls `POST https://api.sarvam.ai/translate` (`sarvam-translate:v1`) in chunks of at most 2,000 characters. Odia's code is `od-IN`.
 - **Sarvam Token Factory Client (`src/token_factory.blood`)** uses the same chat endpoint with a serverless model, `deepseekv4.1-flash-1214` unless `MARROW_TOKEN_FACTORY_MODEL` names another. It writes Pulse's titles and summaries, and drafts when the window is set to `DeepSeek`.
 - **Sarvam Bulbul Client (`src/bulbul.blood`)** sends a draft in pieces of at most 800 characters, well under the API's limit of 2,500, with a voice made for each language. It holds the network and nothing else.
-- **Player (`src/playback.blood`)** plays what Bulbul returns through macOS `afplay`. It is the only file that starts a program. It writes one sound file, `playback.wav` in Marrow's own data folder, and removes it after each piece.
+- **Player (`src/playback.blood`)** plays what Bulbul returns through macOS `afplay`, or a Linux or Windows player. It writes one sound file, `playback.wav` in Marrow's own data folder, and removes it after each piece.
+- **Platform (`src/platform.blood`)** holds what differs between macOS, Linux and Windows: data folders, path rules, players, shortcut labels and the Linux file picker. It and the player are the only files that start a program, and it can't write files.
 - **Sarvam Saaras Client (`src/saaras.blood`)** transcribes a recording and detects its language. Up to 30 seconds is one call, and a longer one goes through Saaras's batch job. It can't write files either.
 - **Window (`src/ui.blood`)** runs every Sarvam call in worker tasks, so it never freezes while drafting. [DESIGN.md](DESIGN.md) covers how it looks and behaves.
 
 ## Requirements
 
-- Apple Silicon Mac running macOS 15+
+- Apple Silicon Mac running macOS 15+ ([Linux and Windows](#running-on-linux--windows) differ)
 - `blood` pinned at **v0.0.20**
 - A Sarvam API key exported as `SARVAM_API_KEY` (only needed for `capture`, `pulse` and the window's drafting, Pulse, translation and `Listen`, and for `speak`; tests run fully offline)
+
+## Running on Linux & Windows
+
+The Mac app is the one we use and test by hand. Marrow's own code compiles for Linux (`x86_64`, `arm64`) and Windows (`x86_64`), but it hasn't been linked or run on a real machine there yet. [CI](.github/workflows/ci.yml) builds and tests macOS and Linux on each push.
+
+| | Linux `x86_64`, `arm64` | Windows `x86_64` |
+| --- | --- | --- |
+| Blood `0.0.20` | Official build | No official build. Experimental, [built from source](https://github.com/anomalyco/blood/blob/v0.0.20/docs/windows-bootstrap.md) |
+| Queue commands (`capture`, `list`, `approve`, …) | Yes | Should work with that compiler. Not tried |
+| Window (`marrow ui`) | Wayland or X11, drawn with Vulkan. Needs the packages below | Direct3D 12. Not tried |
+| `Attach…` | `zenity` or `kdialog` | The Windows file dialog |
+| `Listen` and `speak` | The first of `pw-play`, `paplay`, `aplay`, `mpv` | PowerShell's `SoundPlayer`, or `ffplay` |
+| Data folder | `$XDG_DATA_HOME/marrow`, or `~/.local/share/marrow` | `%APPDATA%\marrow` |
+| Shortcuts | `Ctrl` for `⌘` | `Ctrl` for `⌘` |
+
+If the window can't open, `marrow ui` says so and exits with status 2. The queue commands and the [browser preview](https://marrow-rushil.vercel.app) still work.
+
+**Linux** (Ubuntu 24.04, or the same under WSL2 on Windows):
+
+```sh
+sudo apt-get update
+sudo apt-get install -y git curl clang-19 lld-19 sqlite3
+export BLOOD_CC=clang-19
+curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.20/tools/install/install.sh -o install-blood.sh
+sh install-blood.sh --version 0.0.20
+export PATH="$HOME/.blood/bin:$PATH"
+
+git clone https://github.com/rushilshahapurkar-sys/marrow.git
+cd marrow
+blood check
+blood test
+bash tools/check-sandbox.sh
+blood build
+sh examples/seed-demo.sh
+MARROW_HOME="$HOME/Marrow Demo" ./marrow list
+MARROW_HOME="$HOME/Marrow Demo" ./marrow approve 2
+```
+
+For the window, install these before `blood build`. If you built already, run `blood build` again.
+
+```sh
+sudo apt-get install -y unzip zenity mesa-vulkan-drivers fonts-noto-core libwayland-dev libxkbcommon-dev \
+  libxcb1-dev libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev
+curl -fsSLO "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-$(uname -m)-release.zip"
+sudo unzip -o "wgpu-linux-$(uname -m)-release.zip" 'include/*' 'lib/*' -d /usr/local
+blood build
+MARROW_HOME="$HOME/Marrow Demo" ./marrow ui
+```
+
+**Windows:** WSL2 with the Linux steps is the quickest way. For a native build, follow Blood's Windows guide from the `v0.0.20` tag, then in PowerShell, in this folder:
+
+```powershell
+blood check
+blood test
+blood build marrow.main -o marrow.exe
+.\marrow.exe list
+```
+
+`tools/check-sandbox.sh` and `examples/seed-demo.sh` run in Git Bash. The second needs `sqlite3` on `PATH`.
 
 ## Usage
 
@@ -181,7 +241,7 @@ All tests run 100% offline using Blood `provide` mocks (`MemFs`, `Clock.Fixed`, 
 blood test
 ```
 
-Verify that the compiler rejects any attempt to grant `FsWrite` or `std.sys.Fs` inside the drafter, Pulse or a Sarvam client, tried on Bulbul and Saaras with exactly what each one holds. It also checks that only the executor calls `FsWrite` and only the player starts a program:
+Verify that the compiler rejects any attempt to grant `FsWrite` or `std.sys.Fs` inside the drafter, Pulse or a Sarvam client, tried on Bulbul and Saaras with exactly what each one holds. It also checks that only the executor calls `FsWrite` and only the player and the Linux file picker start a program:
 
 ```sh
 bash tools/check-sandbox.sh
@@ -209,6 +269,7 @@ src/
   bulbul.blood           Sarvam Bulbul client: voices, pieces, spoken audio
   saaras.blood           Sarvam Saaras client: transcription, batch jobs over 30 seconds
   playback.blood         Plays spoken drafts through afplay, and stops them
+  platform.blood         What differs on macOS, Linux and Windows, and the Linux file picker
   theme.blood            Design tokens
   prose.blood            Markdown to plain lines for the window
   ui_state.blood         Window state and updates
