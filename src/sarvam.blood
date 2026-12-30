@@ -106,13 +106,21 @@ priv fn check_finished(reason: Option<str>) fails { AppError } {
     if reason is .Some(r) && r != "stop" { fail AppError.Incomplete { finish_reason: r.clone() } }
 }
 
+/// A non-streaming reply is finished only when the provider says so. A missing marker is as
+/// unfinished as a length cap; the streaming chunks above may omit it mid-stream, the `[DONE]`
+/// guard closes the stream.
+priv fn require_finished(reason: Option<str>) fails { AppError } {
+    let .Some(r) = reason else { fail AppError.Incomplete { finish_reason: "missing" } }
+    if r != "stop" { fail AppError.Incomplete { finish_reason: r.clone() } }
+}
+
 /// Reads the text out of a non-streaming reply.
 pub fn decode_reply(text: str) -> str fails { AppError } {
     let reply = std.json.decode<Reply>(text) catch {
         e => fail AppError.BadReply { detail: std.text.show(e) }
     }
     if reply.choices.is_empty() { fail AppError.BadReply { detail: "no choices" } }
-    check_finished(reply.choices[0].finish_reason)?
+    require_finished(reply.choices[0].finish_reason)?
     let content = trim_leading_blank_lines(reply.choices[0].message.content ?? "")
     if content.is_empty() { fail AppError.BadReply { detail: "empty reply" } }
     content.to_owned()

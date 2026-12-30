@@ -59,6 +59,12 @@ test "a stream cut off by the token limit is not a finished draft" {
     assert got == .Err(AppError.Incomplete { finish_reason: "length" })
 }
 
+test "a reply without a stop marker is not a finished draft either" {
+    let missing = REPLY_OK.replace("\"finish_reason\":\"stop\",", "\"finish_reason\":null,")
+    let got: Result<str, AppError> = try decode_reply(missing)
+    assert got.err() is .Some(AppError.Incomplete { finish_reason: "missing" })
+}
+
 test "malformed or empty replies are BadReply, not traps" {
     for reply in ["", "{\"choices\":", "{\"choices\":[]}", "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":null}}]}"] {
         let got: Result<str, AppError> = try decode_reply(reply)
