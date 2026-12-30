@@ -233,10 +233,17 @@ export type Facts = { file_name: string; kind: string; size_bytes: number; text:
 export type Verdict = { chore: number; review: number; ignore: number; matters: number };
 export type Route = "auto" | "review" | "snooze";
 
-/** src/prism.blood: anything that isn't clearly a chore or clearly noise goes to the person. */
+/** How far the three route odds may drift from summing to one and still be a distribution. */
+const SUM_TOLERANCE = 0.02;
+/** How far a sure answer must lead the runner-up before a file moves without asking. */
+const MARGIN = 0.2;
+
+/** src/prism.blood: anything that isn't clearly a chore or clearly noise goes to the person.
+    Odds that don't add up are not a distribution, so they never move a file; they go to review. */
 export function gate(v: Verdict): Route {
-  if (v.chore >= 0.9 && v.matters <= 0.2) return "auto";
-  if (v.ignore >= 0.9 && v.matters <= 0.2) return "snooze";
+  if (Math.abs(v.chore + v.review + v.ignore - 1) > SUM_TOLERANCE) return "review";
+  if (v.chore >= 0.9 && v.matters <= 0.2 && v.chore - v.review >= MARGIN) return "auto";
+  if (v.ignore >= 0.9 && v.matters <= 0.2 && v.ignore - v.chore >= MARGIN) return "snooze";
   return "review";
 }
 

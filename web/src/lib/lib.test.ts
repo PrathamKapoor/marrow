@@ -24,6 +24,9 @@ test("the gate moves a file unasked only when Prism is sure and nothing in it ma
   assert.equal(gate({ chore: 0.89, review: 0.11, ignore: 0, matters: 0 }), "review");
   assert.equal(gate({ chore: 0.99, review: 0.01, ignore: 0, matters: 0.21 }), "review");
   assert.equal(gate({ chore: 0, review: 0.05, ignore: 0.95, matters: 0 }), "snooze");
+  // Three odds that don't add up to one are not a distribution; they never move a file.
+  assert.equal(gate({ chore: 0.99, review: 0.99, ignore: 0.99, matters: 0 }), "review");
+  assert.equal(gate({ chore: 0.6, review: 0.4, ignore: 0, matters: 0 }), "review");
 });
 
 test("dates are read in ranges, with ordinals, and across a year end", () => {
