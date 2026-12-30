@@ -87,6 +87,29 @@ test("a visitor is stopped at the limit, and other sites are refused", () => {
   assert.doesNotThrow(() => guard("speak", from("http://localhost:3000", "elsewhere.test")));
 });
 
+test("the day's budget counts weight, so capture spend exhausts it sooner than speak", () => {
+  // A clock beyond every entry earlier tests made, so they don't share this day's budget.
+  const now = Date.now() + 10 * 24 * 60 * 60_000;
+  // 1,200 weighted units a day: 240 captures weigh exactly 1,200, and the 241st is refused even
+  // though it is a different visitor. The same number of speaks would fit five times over.
+  for (let v = 0; v < 240; v++) assert.ok(allow("capture", `weight-${v}`, now), `visitor ${v}`);
+  assert.equal(allow("capture", "weight-240", now), false);
+  assert.equal(allow("speak", "weight-240", now), false, "the day is spent, whatever the route");
+  assert.ok(allow("speak", "weight-240", now + 24 * 60 * 60_000 + 1), "a fresh day admits again");
+});
+
+test("a deployment that demands a shared limit refuses paid calls until one is wired", () => {
+  const keep = process.env.MARROW_SHARED_LIMIT;
+  try {
+    process.env.MARROW_SHARED_LIMIT = "required";
+    const req = new Request("http://localhost/api/speak", { headers: { origin: "http://localhost:3000" } });
+    assert.throws(() => guard("speak", req), /shared limit/);
+  } finally {
+    if (keep === undefined) delete process.env.MARROW_SHARED_LIMIT;
+    else process.env.MARROW_SHARED_LIMIT = keep;
+  }
+});
+
 test("the origin must match the deployment origin, scheme and all", () => {
   const keep = { ...process.env };
   try {
