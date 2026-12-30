@@ -200,7 +200,14 @@ priv fn with_key(move req: http.ClientRequest, key: str) -> http.ClientRequest f
 }
 
 priv fn json_post(key: str, url: str, body: str) -> http.ClientRequest fails { AppError } {
-    with_key(http.ClientRequest.post(url).with_json_body(body), key)?
+    with_key(http.ClientRequest.post(allowed(url))?.with_json_body(body), key)?
+}
+
+/// The one host and scheme Marrow's clients may talk to. Every request built through here is
+/// checked against it, so a mistyped or injected URL fails before it is sent.
+pub fn allowed(url: str) -> str fails { AppError } {
+    if url.starts_with("https://api.sarvam.ai/") { return url.clone() }
+    fail AppError.Transport { detail: "provider host not allowed" }
 }
 
 /// Sends `req` and returns the body of a 2xx reply; any other status is a typed failure.

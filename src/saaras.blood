@@ -105,7 +105,7 @@ priv fn signed_link(links: Map<str, SignedLink>, name: str) -> str fails { AppEr
 
 /// The job reads the file by this type. With another one, MP3 and M4A come back as an empty transcript.
 priv fn send_recording(url: str, data: [u8], mime: str) needs { http.Client } fails { AppError } {
-    let req = http.ClientRequest.put(url)
+    let req = http.ClientRequest.put(allowed(url)?)
         .with_bytes_body(std.slice.to_vec(data))
         .with_timeout(http.ClientTimeout { headers_ms: UPLOAD_TIMEOUT_MS, total_ms: UPLOAD_TIMEOUT_MS })
         .with_header("Content-Type", mime) catch { _ => fail AppError.Transport { detail: "invalid header" } }
