@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { csvFor, exportName, icsFor, jsonFor, mailtoFor } from "@/lib/exports";
 import { LANGUAGES, languageName, MAX_PROMPT, proseLines } from "@/lib/text";
 import { DownloadIcon, PlayIcon, StopIcon } from "./icons";
-import { saveDraft } from "./Rail";
+import { save, saveDraft } from "./Rail";
 import { StepLine } from "./StepLine";
 import { shown, writer, type Artifact, type Item, type Marrow } from "./useMarrow";
 
@@ -141,7 +142,37 @@ function Outcome({ item, marrow }: { item: Item; marrow: Marrow }) {
     <div data-tour="decide" className={`${footer} t-page`}>
       <p className="min-w-0 flex-1 text-small text-muted"><span className="mr-2 font-medium text-bone">{status}</span>{text} {did && <span className="break-all font-mono">{target}</span>}</p>
       {status === "Approved" && kind === "draft" && <button type="button" onClick={() => saveDraft(item)} className={action}><DownloadIcon />Download .md</button>}
+      {status === "Approved" && kind === "draft" && <Exports item={item} />}
       {status === "Sorted" && <button type="button" onClick={() => marrow.undo(item.id)} className={action}>Undo</button>}
+    </div>
+  );
+}
+
+/** What else an approved draft can become. The calendar is offered only when the draft has a
+    dated action, and the document's own words never become events. */
+function Exports({ item }: { item: Item }) {
+  const draft = shown(item.artifact!);
+  const [more, setMore] = useState(false);
+  const action = "t-press flex h-10 shrink-0 items-center gap-2 rounded-control bg-control px-4 hover:bg-control-hover";
+  const ics = icsFor(draft.title, draft.body);
+  if (!ics && !draft.body.trim()) return null;
+  return (
+    <div className="relative">
+      <button type="button" onClick={() => setMore(!more)} aria-expanded={more} className={action}>
+        <DownloadIcon />More{more ? " ↑" : " ↓"}
+      </button>
+      {more && (
+        <div className="absolute bottom-12 right-0 z-10 flex flex-col gap-1 rounded-control bg-control p-2 shadow-[0_16px_32px_-8px_#0c0a0a]">
+          {ics && (
+            <button type="button" onClick={() => save(exportName(draft.title, "ics"), ics, "text/calendar")} className="t-press rounded-control px-3 py-2 text-left text-small text-bone hover:bg-control-hover">Calendar .ics</button>
+          )}
+          {csvFor(draft.body) && (
+            <button type="button" onClick={() => save(exportName(draft.title, "csv"), csvFor(draft.body), "text/csv")} className="t-press rounded-control px-3 py-2 text-left text-small text-bone hover:bg-control-hover">Table .csv</button>
+          )}
+          <button type="button" onClick={() => save(exportName(draft.title, "json"), jsonFor(draft.title, draft.body), "application/json")} className="t-press rounded-control px-3 py-2 text-left text-small text-bone hover:bg-control-hover">Data .json</button>
+          <a href={mailtoFor(draft.title, draft.body)} className="t-press rounded-control px-3 py-2 text-left text-small text-bone hover:bg-control-hover">Email draft</a>
+        </div>
+      )}
     </div>
   );
 }
