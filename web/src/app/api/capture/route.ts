@@ -2,7 +2,7 @@ import { failure, guard, problem } from "@/lib/guard";
 import { boundedRequest } from "@/lib/body";
 import { imageKind, imagePixels, inspectPdf, audioKind, mp3Seconds, mp4Seconds, wavSeconds } from "@/lib/inspect";
 import { ASK, ASK_MEMO } from "@/lib/prompts";
-import { AppError, draft, FAST_MODEL, MODEL_105B, quickBrief, readDocument, transcribe, type Attachment, type Run } from "@/lib/sarvam";
+import { AppError, draft, FAST_MODEL, MAX_DOCUMENT_CHARS, MODEL_105B, quickBrief, readDocument, transcribe, type Attachment, type Run } from "@/lib/sarvam";
 import type { RunEvent } from "@/lib/steps";
 import { audioType, clipped, MAX_BODY, MAX_FILE_BYTES, MAX_PROMPT, MAX_TITLE, sortOf } from "@/lib/text";
 
@@ -59,12 +59,22 @@ async function read(file: File, run: Run): Promise<Attachment> {
   const plain = sortOf(file.name).reader === "plain";
   const input = `${file.name}, ${Math.ceil(file.size / 1000)} KB`;
   const shown = (text: string) => ({ result: `Read ${text.length} characters`, output: clipped(text, 1500) });
-  const text = mime ? await run({ tool: "Saaras", doing: "Listening to the recording", input }, () => transcribe(file, mime), (t) => ({ result: `Heard ${t.split(/\s+/).length} words`, output: t }))
-    : plain ? await file.text()
-    : await run({ tool: "Document AI", doing: `Reading ${file.name}`, input }, () => readDocument(file), shown);
-  if (!text.trim()) throw new AppError("No text was found in that file.", 422);
   // The name goes into a prompt, inside quotes.
-  return { name: file.name.replace(/["<>\p{C}]/gu, ""), text };
+  const name = file.name.replace(/["<>\p{C}]/gu, "");
+  if (mime) {
+    const text = await run({ tool: "Saaras", doing: "Listening to the recording", input }, () => transcribe(file, mime), (t) => ({ result: `Heard ${t.split(/\s+/).length} words`, output: t }));
+    if (!text.trim()) throw new AppError("No text was found in that file.", 422);
+    return { name, text };
+  }
+  if (plain) {
+    const text = await file.text();
+    if (!text.trim()) throw new AppError("No text was found in that file.", 422);
+    return { name, text };
+  }
+  // Document AI says when it could read only some pages; that travels as data, not as a sentence.
+  const { text, partial } = await run({ tool: "Document AI", doing: `Reading ${file.name}`, input }, () => readDocument(file), ({ text }) => shown(text));
+  if (!text.trim()) throw new AppError("No text was found in that file.", 422);
+  return { name, text, partial };
 }
 
 /** Reads the file if there is one, then drafts. Answers one JSON line per step, so the page can show each. */
@@ -112,12 +122,16 @@ export async function POST(req: Request) {
               ? run({ tool: "Token Factory", doing: "Naming it for the queue", input: source.name }, () => quickBrief(source.text), (b) => ({ result: `Named it "${clipped(b.title, MAX_TITLE)}"`, output: b.summary })).catch(() => null)
               : null,
           ]);
+          const over = source !== null && source.text.length > MAX_DOCUMENT_CHARS;
+          const total = source?.text.length ?? 0;
           tell({
             type: "ready",
             title: clipped(brief?.title.trim() || made.title, MAX_TITLE),
             body: clipped(made.body, MAX_BODY - 1),
             summary: brief?.summary ?? "",
             extract: clipped(source?.text ?? "", 20_000),
+            partial: source?.partial === true || undefined,
+            clipped: over ? { kept: MAX_DOCUMENT_CHARS, total } : undefined,
           });
         } catch (e) {
           tell({ type: "failed", error: problem(e).error });

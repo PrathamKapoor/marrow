@@ -106,9 +106,14 @@ export function useMarrow() {
     form.set("model", model);
     if (source) form.set("source", source);
     if (file) form.set("file", file);
-    const { title, body, extract } = await capture(form, tell);
+    const made = await capture(form, tell);
     settle();
-    patch(id, { status: "waiting", title, extract, artifact: artifactOf({ title, body }), target: targetOf(id, title) });
+    // What the reader should know about how complete the reading was, in one place.
+    const note = [
+      made.partial ? "Some pages of the document could not be read, so the draft may be missing work." : "",
+      made.clipped ? `Read the first ${made.clipped.kept.toLocaleString("en-IN")} of ${made.clipped.total.toLocaleString("en-IN")} characters; the rest was not used.` : "",
+    ].filter(Boolean).join(" ");
+    patch(id, { status: "waiting", title: made.title, extract: made.extract, artifact: artifactOf({ title: made.title, body: made.body }), target: targetOf(id, made.title), note });
   }
 
   /** What Pulse does with a new file in the Mac app: Prism decides, and only sure chores skip the queue. */

@@ -15,7 +15,7 @@ const DOC_POLL_MS = 1_000;
 const DOC_MAX_POLLS = 120;
 const MAX_GET_FAILURES = 3;
 /** The Mac app drafts from whole documents. A public page needs a ceiling on what one click can cost. */
-const MAX_DOCUMENT_CHARS = 24_000;
+export const MAX_DOCUMENT_CHARS = 24_000;
 const PARTIAL_NOTE = "[Some pages of this document could not be read.]";
 
 /** A failure with words that are safe to show. */
@@ -126,7 +126,7 @@ function parseStrings<K extends string>(text: string, keys: K[]): Record<K, stri
 export type Run = <T>(call: { tool: Tool; doing: string; input: string }, work: () => Promise<T>, done: (made: T) => { result: string; output?: string }) => Promise<T>;
 const quietly: Run = (_call, work) => work();
 
-export type Attachment = { name: string; text: string };
+export type Attachment = { name: string; text: string; partial?: boolean };
 export type Draft = { title: string; body: string };
 
 /** Plans the work, then writes it, with the same prompts and rules as src/drafter.blood. */
@@ -197,7 +197,7 @@ async function getPatiently(path: string) {
 
 type DocBlock = { text: string; reading_order: number };
 
-export async function readDocument(file: Blob): Promise<string> {
+export async function readDocument(file: Blob): Promise<{ text: string; partial: boolean }> {
   const form = new FormData();
   form.set("digital_text", "true");
   // Sarvam looks at the content, not the name, so the real file name stays private.
@@ -218,8 +218,9 @@ export async function readDocument(file: Blob): Promise<string> {
     .map((b) => b.text.trim())
     .filter(Boolean);
   if (!parts.length) throw new AppError("No text was found in that file.", 422);
-  const partial = results.status === "partially_completed" || docs.some((d) => d.partial);
-  return [...parts, ...(partial ? [PARTIAL_NOTE] : [])].join("\n\n");
+  // The partial flag is data the queue and the page can show, not a sentence in the extract.
+  const partial = results.status === "partially_completed" || docs.some((d) => d.partial) === true;
+  return { text: parts.join("\n\n"), partial };
 }
 
 // --- Saaras ---
