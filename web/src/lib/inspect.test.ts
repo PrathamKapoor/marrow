@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { audioKind, imageKind, imagePixels, inspectPdf, mp3Seconds, mp4Seconds, wavSeconds } from "./inspect.ts";
+import { audioKind, imageKind, imagePixels, inspectPdf, mp3Seconds, mp4Seconds, soundWav, wavSeconds } from "./inspect.ts";
 
 /** A PDF with `pages` uncompressed page objects, built the way a toy generator would. */
 function flatPdf(pages: number, extra = ""): Uint8Array {
@@ -112,4 +112,35 @@ test("an mp3's first frame estimates its length, and an mp4 reads its movie head
   view.setUint32(at + 20, 29_000); // duration
   assert.equal(audioKind(mp4), "mp4");
   assert.equal(mp4Seconds(mp4), 29);
+});
+
+test("a wav a browser could play must have whole chunks, not just the magic words", () => {
+  const whole = (dataSeconds: number): Uint8Array => {
+    const wav = new Uint8Array(44 + 16_000 * 2 * dataSeconds);
+    const view = new DataView(wav.buffer);
+    const word = (at: number, text: string) => [...text].forEach((c, i) => (wav[at + i] = c.charCodeAt(0)));
+    word(0, "RIFF");
+    view.setUint32(4, 36 + 16_000 * 2 * dataSeconds, true);
+    word(8, "WAVEfmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, 16_000, true);
+    view.setUint32(28, 32_000, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    word(36, "data");
+    view.setUint32(40, 16_000 * 2 * dataSeconds, true);
+    return wav;
+  };
+  assert.equal(soundWav(whole(1)), true);
+  // The audited twelve bytes: magic words and nothing behind them.
+  assert.equal(soundWav(new TextEncoder().encode("RIFF....WAVE")), false);
+  assert.equal(soundWav(new Uint8Array(0)), false);
+  // A declared length past the bytes is a truncated file, not a song.
+  const cut = whole(1).slice(0, 30);
+  assert.equal(soundWav(cut), false);
+  // A zero-length data chunk is silence with paperwork.
+  const empty = whole(0);
+  assert.equal(soundWav(empty), false);
 });

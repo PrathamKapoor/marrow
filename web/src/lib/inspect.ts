@@ -174,6 +174,37 @@ export function mp4Seconds(bytes: Uint8Array): number | null {
   return duration / timescale;
 }
 
+/** Whether the bytes are a whole WAVE file a browser can play: a RIFF header whose declared
+    chunks all fit, with a sound format we know. A bare `RIFF....WAVE` header is not enough. */
+export function soundWav(bytes: Uint8Array): boolean {
+  if (bytes.length < 44 || !latin(bytes, 0, "RIFF") || !latin(bytes, 8, "WAVE")) return false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const riffSize = view.getUint32(4, true);
+  if (riffSize < 36 || 8 + riffSize > bytes.length) return false;
+  let at = 12;
+  let fmt = false;
+  let data = false;
+  while (at + 8 <= Math.min(bytes.length, 8 + riffSize)) {
+    const id = String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+    const size = view.getUint32(at + 4, true);
+    if (at + 8 + size > bytes.length) return false;
+    if (id === "fmt ") {
+      if (size < 16) return false;
+      const format = view.getUint16(at + 8, true);
+      const channels = view.getUint16(at + 10, true);
+      const rate = view.getUint32(at + 12, true);
+      const bits = view.getUint16(at + 22, true);
+      const playable = (format === 1 || format === 3) && channels >= 1 && channels <= 2 && rate >= 8_000 && rate <= 96_000 && (bits === 8 || bits === 16 || bits === 24 || bits === 32);
+      if (!playable) return false;
+      fmt = true;
+    }
+    if (id === "data" && size === 0) return false;
+    if (id === "data") data = true;
+    at += 8 + size + (size % 2);
+  }
+  return fmt && data;
+}
+
 /** The pixels a PNG or JPEG declares, or null when this format's size isn't worth parsing here. */
 export function imagePixels(bytes: Uint8Array): number | null {
   const kind = imageKind(bytes);

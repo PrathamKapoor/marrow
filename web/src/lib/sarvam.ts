@@ -1,6 +1,7 @@
 /** Every call to Sarvam. Imported by route handlers only, so the key never reaches the browser. */
 import { Budget, BudgetExhausted, pool } from "./budget.ts";
 import { checkDates } from "./dates.ts";
+import { soundWav } from "./inspect.ts";
 import { parseRefined, REFINE_SYSTEM, type Refined } from "./refine.ts";
 import * as P from "./prompts.ts";
 import type { Tool } from "./steps.ts";
@@ -361,6 +362,7 @@ export const VOICES: Record<LangCode, string> = {
 export async function speak(text: string, lang: LangCode): Promise<Buffer<ArrayBuffer>> {
   const reply = await postJson("/text-to-speech", { model: "bulbul:v4-flash", text, language_code: lang, speaker: VOICES[lang] });
   const wav = Buffer.from(String(reply?.audios?.[0] ?? ""), "base64");
-  if (wav.toString("latin1", 0, 4) !== "RIFF" || wav.toString("latin1", 8, 12) !== "WAVE") throw badReply();
+  // A header that only claims to be sound plays as silence or noise; the chunks must add up.
+  if (!soundWav(wav)) throw badReply();
   return wav;
 }
