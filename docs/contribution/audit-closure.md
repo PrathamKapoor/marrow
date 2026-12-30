@@ -38,8 +38,8 @@ only in CI (macOS/Linux) — proof level `source + CI-pending` until the draft P
 | ID | Sev | Status | Evidence / commit |
 | --- | --- | --- | --- |
 | XLAT-01 | P0 | CLOSED (web) | `2d99b27` — budget + batched fallback; repro `translate.test.ts`: 6,000-char mispaired replay ends at 25 calls, peak 3, ceiling 50/3; exhausted budget refuses with 429 and no fabricated text. Native translate has no per-line fallback (`source`). |
-| NATIVE-CRASH-SQL | P0 | OPEN | `src/db.blood:385-404` commits approval before effect; retry hits `NotPending`. M02a. |
-| TLS-01 | P0 | OPEN | `package.blood` http.tls grants; M02c. |
+| NATIVE-CRASH-SQL | P0 | CLOSED (pending native CI) | `6f39ca2` journal + `b5d2b4d` staged effect and reconciliation: the intent row lands in the same transaction as approval, the effect is staged and verified before it is marked applied, `approve` finishes an interrupted approval instead of refusing, and `list` reconciles on startup. Deterministic crash-window simulations in `executor_tests` (intent-only, effect-only, occupied destination); process-kill/kill -9 failpoints remain owner-run or CI-run (host blocked). |
+| TLS-01 | P0 | PARTIAL | `1d968c3` — every native provider request must be https on api.sarvam.ai, checked at the three shared request builders. Replacing the pre-alpha `http.tls` transport with the platform's TLS stack is recorded as an owner decision (D-011): it changes signed packaging and native dependencies. |
 | DATE-01 | P1 | OPEN (web) | M03b. |
 | DATE-02 | P1 | OPEN (web) | M03b. |
 | DATE-04 | P1 | OPEN (web) | M03b. |
@@ -53,9 +53,9 @@ only in CI (macOS/Linux) — proof level `source + CI-pending` until the draft P
 | LIVE-01 | P1 | PARTIAL | gate hardening `31e2560`/`163ee34` reduces unasked moves; UI copy review in M02b. |
 | LIVE-02 | P1 | OPEN | M03c. |
 | NATIVE-AUTO-SYMLINK | P1 | MITIGATED-PARTIAL | resolve-then-check at `files.blood:91-111`; TOCTOU remains for M02b. |
-| NATIVE-RACE-01 | P1 | OPEN | M02a. |
-| NATIVE-RACE-02 | P1 | OPEN | M02b. |
-| NATIVE-UNDO-IDENTITY | P1 | OPEN | M02b. |
+| NATIVE-RACE-01 | P1 | CLOSED (pending native CI) | `6f39ca2` — approvals are bound to the item revision the reader saw; a refinement, translation or language change between read and approve fails with `Stale` instead of writing unseen words; the journal also carries the exact content hash. |
+| NATIVE-RACE-02 | P1 | PARTIAL | claim-then-rename prevents overwrite and `make_move` re-checks the source identity at effect time; the handle-based close of the rename window needs platform primitives (D-012). |
+| NATIVE-UNDO-IDENTITY | P1 | CLOSED (pending native CI) | `e2b7383` — undo compares the file at the destination with the identity recorded in the move's journal entry; a replaced or edited file is `UndoConflict`, both files untouched. Old stores keep the guarded replay. |
 | PRISM-01 | P1 | CLOSED (pending native CI) | web `31e2560`: sum-to-one (±0.02) + 0.2 margin, malformed distributions go to review (0.99/0.99/0.99 repro in `lib.test.ts`); native `163ee34` mirrors it with a test. |
 | PRIV-01 | P1 | PARTIAL | provider error bodies still logged up to 300 chars; consent/retention docs pending. M06a. |
 | REL-01 | P1 | PARTIAL | owner-dependent release work. M06b. |

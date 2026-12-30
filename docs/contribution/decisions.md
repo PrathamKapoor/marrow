@@ -147,3 +147,35 @@ Append-only. One entry per decision, chronological. Author label is the contribu
   building Blood from source on Windows (rejected in D-002).
 - **Rollback:** revert the three commits.
 - **Affected paths:** `src/prism.blood`, `src/sarvam.blood`, `src/bulbul.blood` + their tests.
+
+## D-011 — TLS-01: host allowlist now, platform transport is an owner decision (M02)
+- **When:** 2026-12-31 00:05 IST
+- **Context:** The audit flags Blood's pre-alpha `http.tls`/`tls.io` transport as unreviewed.
+  Replacing it means an FFI bridge to the platform TLS stack (URLSession/SecureTransport on
+  macOS), new native dependencies and different signed packaging — changes beyond an independent
+  contribution's safe scope, and this host cannot compile or test any of it.
+- **Decision:** Step 1 (done, `1d968c3`): every provider request is checked against the one
+  allowed https host at the three shared request builders, so a mistyped or injected URL fails
+  before it is sent. Step 2 (owner decision, recorded not implemented): move all native traffic to
+  the platform's TLS stack or an equivalent audited dependency. Until then the PR discloses that
+  transport TLS rests on the compiler's `http.tls` package. No insecure workaround was added.
+- **Alternatives:** gating all live network features off (rejected: removes the app's core value
+  without a maintainer decision); vendoring a TLS library (rejected: new native dependency without
+  consent).
+- **Rollback:** revert `1d968c3`.
+- **Affected paths:** `src/sarvam.blood`, `src/docai.blood`, `src/saaras.blood`.
+
+## D-012 — Path sandbox TOCTOU is documented, not pretended away (M02)
+- **When:** 2026-12-31 00:05 IST
+- **Context:** NATIVE-AUTO-SYMLINK and NATIVE-RACE-02: paths are resolved and containment-checked
+  before effects, but the claim-then-rename window remains because Blood 0.0.20 exposes no
+  handle-based filesystem primitives (no openat/renameat2, no O_NOFOLLOW handles).
+- **Decision:** Keep the existing physical-path checks and claim-then-rename (already prevents
+  overwrite), add identity re-verification at effect time for moves (`make_move`) and undo
+  (`e2b7383`), and record the residual rename-window TOCTOU as an owner decision: either expose
+  handle-based primitives in Blood's std, or accept the narrow window with the claim as the guard.
+  No lexical-only "fix" was added to look closed.
+- **Alternatives:** per-effect re-resolution (already present); refusing all moves (rejected:
+  removes the product's purpose).
+- **Rollback:** n/a.
+- **Affected paths:** `src/files.blood`, `src/executor.blood`, docs.
