@@ -53,10 +53,10 @@ async function send(path: string, init: RequestInit, spend?: { budget: Budget; u
         timer?.cancel();
       }
       if (res.ok) return res;
-      const body = (await res.text().catch(() => "")).replace(/\s+/g, " ");
-      // The server log keeps the status and the reply's shape, never a whole body: a provider
-      // error can echo the document that triggered it.
-      console.error("sarvam", path, res.status, body.slice(0, 40));
+      const body = await res.text().catch(() => "");
+      // The server log keeps the status and the reply's length only. A provider error can echo
+      // the document that triggered it, so no part of the body belongs in a log.
+      console.error("sarvam", path, res.status, `${body.length} chars`);
       if (RETRYABLE.has(res.status) && attempt < 3) {
         const asked = Number(res.headers.get("retry-after"));
         const wait = Math.min(Math.max(Number.isFinite(asked) && asked > 0 ? asked * 1000 : 0, 500 * 2 ** (attempt - 1) + Math.floor(Math.random() * 250)), 5_000);
