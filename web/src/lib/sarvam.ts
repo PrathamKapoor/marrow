@@ -134,7 +134,12 @@ export async function draft(prompt: string, attached: Attachment | null, model: 
   const input = attached ? `The request and ${attached.name}` : "The request";
   const plan = await run(
     { tool, doing: "Planning the work", input },
-    async () => parseStrings(await complete(model, P.PLAN_SYSTEM, document ? `${prompt}\n\n${document}` : prompt, { name: "plan", schema: P.PLAN_SCHEMA }), ["title", "shape", "action"]),
+    async () => {
+      const made = parseStrings(await complete(model, P.PLAN_SYSTEM, document ? `${prompt}\n\n${document}` : prompt, { name: "plan", schema: P.PLAN_SCHEMA }), ["title", "shape", "action"]);
+      // The plan's shape decides how the draft is written; anything else is not a plan.
+      if (made.shape !== "list" && made.shape !== "prose") throw badReply();
+      return made;
+    },
     (made) => ({ result: made.shape === "list" ? "Planned a list" : "Planned a letter or message", output: JSON.stringify(made, null, 2) }),
   );
   if (plan.action !== "save_draft") throw new AppError("Moving files needs the Mac app. This preview drafts text.", 422);
