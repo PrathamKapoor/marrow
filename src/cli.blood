@@ -88,8 +88,11 @@ pub fn run_capture(prompt: str, file: Option<str>, home: str) -> u8
     }
 }
 
-pub fn run_list() -> u8 needs { Db, std.sys.Stdio } {
+pub fn run_list() -> u8 needs { FsRead, FsWrite, Db, std.sys.Stdio } {
     try {
+        // An approval a crash interrupted is finished, or recorded as needing review, before the
+        // queue says anything about it.
+        reconcile()?
         let items = Db.list_items()?
         if items.is_empty() { say("Nothing captured yet.\n")? }
         for item in items { say("${describe(item)}\n")? }

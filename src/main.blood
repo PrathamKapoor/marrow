@@ -74,7 +74,7 @@ pub fn main() -> u8 {
                         provide { TranslateLive(key), BulbulLive(key) } { run_speak(id, lang) }
                     }
                 }
-                .List => run_list()
+                .List => provide { FsReadLive(home), FsWriteLive(home, data_dir) } { run_list() }
                 .Undo { id } => provide { FsWriteLive(home, data_dir) } { run_undo(id) }
                 .Approve { id } => provide { FsWriteLive(home, data_dir) } { run_approve(id, std.path.join(data_dir, "drafts")) }
                 .Skip { id } => run_skip(id)

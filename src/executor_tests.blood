@@ -72,15 +72,72 @@ priv layer FsWriteProbe: FsWrite needs { Db } {
         fail AppError.Io { path: path.clone(), detail: "undo records: ${Db.undo_entries(1)?.len()}" }
     }
     fn move_new(src: str, _dst: str) fails { AppError } { fail AppError.Missing { path: src.clone() } }
+    fn has_file(_path: str) -> bool fails { AppError } { false }
+    fn remove(_path: str) fails { AppError } { fail AppError.Io { path: "/data", detail: "probe" } }
+    fn read_own(path: str) -> Vec<u8> fails { AppError } { fail AppError.Io { path: path.clone(), detail: "probe" } }
+    fn publish_new(staged: str, _dst: str) -> str fails { AppError } { fail AppError.Io { path: staged.clone(), detail: "probe" } }
 }
 
 test "the undo record exists before the file changes, and goes away if the change fails" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, DbLive("/data/marrow.db"), FsWriteProbe } {
         let id = queued("Note", Action.SaveDraft)?
         let got: Result<FileOp, AppError> = try approve(id, "/d")
-        assert got.err() == .Some(AppError.Io { path: "/d/1-note.md", detail: "undo records: 1" })
+        assert got.err() == .Some(AppError.Io { path: "/d/1-note.md.part-1", detail: "undo records: 1" })
         assert Db.undo_entries(id)?.is_empty()
         assert Db.get_item(id)?.status == Status.Pending
+    }
+}
+
+test "an approval interrupted after its intent is finished by the next approve" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive("/Users/me", "/data") } {
+            let id = queued("Note", Action.SaveDraft)?
+            // The crash window: the intent is durable, the effect never ran.
+            let text = "# Note\n\nBody\n"
+            let dst = FileOp { op_type: "save_draft", src_path: "", dst_path: "/data/drafts/1-note.md" }
+            let _ = Db.begin_approval(id, dst, .Approved, 0, std.enc.hex_32(std.hash.blake3(std.bytes.of_str(text))), text.len().to_i64())?
+            assert std.sys.Fs.exists(dst.dst_path)? == false
+            let op = approve(id, "/data/drafts")?
+            assert op == dst
+            assert std.sys.Fs.read_text(dst.dst_path)? == text
+            assert Db.journal_open(id) is .None
+            // A further approve does not write again; the work is done and settled.
+            let again: Result<FileOp, AppError> = try approve(id, "/data/drafts")
+            assert again.err() == .Some(AppError.NotPending { id, status: Status.Approved })
+        }
+    }
+}
+
+test "an approval interrupted after its effect is recognized, never written twice" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive("/Users/me", "/data") } {
+            let id = queued("Note", Action.SaveDraft)?
+            std.sys.Fs.make_dir_all("/data/drafts")?
+            let text = "# Note\n\nBody\n"
+            let dst = FileOp { op_type: "save_draft", src_path: "", dst_path: "/data/drafts/1-note.md" }
+            std.sys.write_text(dst.dst_path, text)?
+            let _ = Db.begin_approval(id, dst, .Approved, 0, std.enc.hex_32(std.hash.blake3(std.bytes.of_str(text))), text.len().to_i64())?
+            let op = approve(id, "/data/drafts")?
+            assert op == dst
+            assert std.sys.Fs.read_text(dst.dst_path)? == text
+            assert Db.journal_open(id) is .None
+            assert Db.get_item(id)?.status == Status.Approved
+        }
+    }
+}
+
+test "a destination held by something else stays untouched, pending and without an undo record" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsWriteLive("/Users/me", "/data") } {
+            let id = queued("Note", Action.SaveDraft)?
+            std.sys.Fs.make_dir_all("/data/drafts")?
+            std.sys.write_text("/data/drafts/1-note.md", "someone else's")?
+            let got: Result<FileOp, AppError> = try approve(id, "/data/drafts")
+            assert got.err() is .Some(AppError.AlreadyExists { .. })
+            assert std.sys.Fs.read_text("/data/drafts/1-note.md")? == "someone else's"
+            assert Db.get_item(id)?.status == Status.Pending
+            assert Db.undo_entries(id)?.is_empty()
+        }
     }
 }
 

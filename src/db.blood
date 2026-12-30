@@ -79,8 +79,10 @@ pub struct JournalEntry {
     pub undo_id: i64,
     pub op: FileOp,
     /// What the effect must produce to count as done: the hash of the bytes to write, or the
-    /// identity of the file to move.
+    /// identity (size and modified time) of the file to move.
     pub content_hash: str,
+    /// The bytes the effect must produce, or the size of the file to move.
+    pub content_size: i64,
     pub revision: i64,
     pub state: JournalState,
     pub error: Option<str>,
@@ -113,7 +115,7 @@ pub shareable service Db {
     /// to undo `op`; returns the journal entry, whose state starts at `Intent`. Runs before the
     /// file change, so a crash can never leave a change without its undo record or its intent.
     /// `revision` must be the one the approver saw; a stale one is refused.
-    fn begin_approval(id: i64, op: FileOp, done: Status, revision: i64, content_hash: str) -> JournalEntry fails { AppError };
+    fn begin_approval(id: i64, op: FileOp, done: Status, revision: i64, content_hash: str, content_size: i64) -> JournalEntry fails { AppError };
     /// Takes back `begin_approval` after the file change failed: the journal row and the undo
     /// record go, and the item is pending again.
     fn cancel_approval(id: i64, undo_id: i64) fails { AppError };
@@ -174,6 +176,7 @@ CREATE TABLE IF NOT EXISTS journal (
   src_path TEXT NOT NULL,
   dst_path TEXT NOT NULL,
   content_hash TEXT NOT NULL,
+  content_size INTEGER NOT NULL,
   revision INTEGER NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('intent','applying','applied','failed')),
   error TEXT,
@@ -197,7 +200,7 @@ priv const ITEM_COLUMNS: str = "id, source, raw_input, doc_extract, draft_title,
 /// Each item with the translation it is shown in, if any.
 priv const ITEM_ROWS: str = "items LEFT JOIN translations ON item_id = id AND code = draft_lang"
 
-priv const JOURNAL_COLUMNS: str = "id, item_id, undo_id, op_type, src_path, dst_path, content_hash, revision, state, error, created_at, updated_at"
+priv const JOURNAL_COLUMNS: str = "id, item_id, undo_id, op_type, src_path, dst_path, content_hash, content_size, revision, state, error, created_at, updated_at"
 
 /// Another process or the window's worker holds the lock for milliseconds. Failing at once would
 /// throw away a finished draft.
@@ -216,7 +219,7 @@ pub layer DbLive(path: str): Db needs { std.sys.Fs, std.sys.Clock } {
     fn list_items() -> Vec<Item> fails { AppError } { list_items_at(path)? }
     fn list_activity() -> Vec<Activity> fails { AppError } { list_activity_at(path)? }
     fn skip_item(id: i64) fails { AppError } { skip_item_at(path, id)? }
-    fn begin_approval(id: i64, op: FileOp, done: Status, revision: i64, content_hash: str) -> JournalEntry fails { AppError } { begin_approval_at(path, id, op, done, revision, content_hash)? }
+    fn begin_approval(id: i64, op: FileOp, done: Status, revision: i64, content_hash: str, content_size: i64) -> JournalEntry fails { AppError } { begin_approval_at(path, id, op, done, revision, content_hash, content_size)? }
     fn cancel_approval(id: i64, undo_id: i64) fails { AppError } { cancel_approval_at(path, id, undo_id)? }
     fn journal_open(item_id: i64) -> Option<JournalEntry> fails { AppError } { journal_open_at(path, item_id)? }
     fn journal_open_all() -> Vec<JournalEntry> fails { AppError } { journal_open_all_at(path)? }
@@ -438,7 +441,7 @@ priv fn save_refinement_at(path: str, id: i64, title: str, body: str, drafted_by
     if changed == 0 { refuse_transition(path, id)? }
 }
 
-priv fn begin_approval_at(path: str, id: i64, op: FileOp, done: Status, revision: i64, content_hash: str) -> JournalEntry needs { std.sys.Fs, std.sys.Clock } fails { AppError } {
+priv fn begin_approval_at(path: str, id: i64, op: FileOp, done: Status, revision: i64, content_hash: str, content_size: i64) -> JournalEntry needs { std.sys.Fs, std.sys.Clock } fails { AppError } {
     let params = undo_params(id, op.clone())
     let status = if done is .AutoDone { "auto_done" } else { "approved" }
     let made: Option<JournalEntry> = try {
@@ -452,14 +455,14 @@ priv fn begin_approval_at(path: str, id: i64, op: FileOp, done: Status, revision
             } else {
                 let _ = tx.exec_params("$INSERT_UNDO VALUES (?,?,?,?,?)", params)?
                 let undo_id = tx.last_insert_rowid()
-                let _ = tx.exec_params("INSERT INTO journal (item_id, undo_id, op_type, src_path, dst_path, content_hash, revision, state, error, created_at, updated_at) VALUES (?,?,?,?,?,?,?,'intent',NULL,?,?)", [.Int(id), .Int(undo_id), .text(op.op_type), .text(op.src_path), .text(op.dst_path), .text(content_hash), .Int(revision), .Int(now), .Int(now)])?
-                .Some(JournalEntry { id: tx.last_insert_rowid(), item_id: id, undo_id, op: op.clone(), content_hash: content_hash.clone(), revision, state: JournalState.Intent, error: .None, created_at: now, updated_at: now })
+                let _ = tx.exec_params("INSERT INTO journal (item_id, undo_id, op_type, src_path, dst_path, content_hash, content_size, revision, state, error, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,'intent',NULL,?,?)", [.Int(id), .Int(undo_id), .text(op.op_type), .text(op.src_path), .text(op.dst_path), .text(content_hash), .Int(content_size), .Int(revision), .Int(now), .Int(now)])?
+                .Some(JournalEntry { id: tx.last_insert_rowid(), item_id: id, undo_id, op: op.clone(), content_hash: content_hash.clone(), content_size, revision, state: JournalState.Intent, error: .None, created_at: now, updated_at: now })
             }
         }?
     } catch { e => fail sql_error(e) }
     if made is .Some(entry) { return entry }
     refuse_transition(path, id)?
-    JournalEntry { id: 0, item_id: 0, undo_id: 0, op: FileOp { op_type: "", src_path: "", dst_path: "" }, content_hash: "", revision: 0, state: .Failed, error: .None, created_at: 0, updated_at: 0 }
+    JournalEntry { id: 0, item_id: 0, undo_id: 0, op: FileOp { op_type: "", src_path: "", dst_path: "" }, content_hash: "", content_size: 0, revision: 0, state: .Failed, error: .None, created_at: 0, updated_at: 0 }
 }
 
 priv fn cancel_approval_at(path: str, id: i64, undo_id: i64) needs { std.sys.Fs, std.sys.Clock } fails { AppError } {
@@ -501,11 +504,12 @@ priv fn decode_journal(rows: bsqlite.RowSet, row: u64) -> JournalEntry fails { A
         undo_id: int_cell(rows, row, 2)?,
         op: FileOp { op_type: text_cell(rows, row, 3)?, src_path: text_cell(rows, row, 4)?, dst_path: text_cell(rows, row, 5)? },
         content_hash: text_cell(rows, row, 6)?,
-        revision: int_cell(rows, row, 7)?,
-        state: parse_journal_state(text_cell(rows, row, 8)?)?,
-        error: optional_text_cell(rows, row, 9)?,
-        created_at: int_cell(rows, row, 10)?,
-        updated_at: int_cell(rows, row, 11)?,
+        content_size: int_cell(rows, row, 7)?,
+        revision: int_cell(rows, row, 8)?,
+        state: parse_journal_state(text_cell(rows, row, 9)?)?,
+        error: optional_text_cell(rows, row, 10)?,
+        created_at: int_cell(rows, row, 11)?,
+        updated_at: int_cell(rows, row, 12)?,
     }
 }
 

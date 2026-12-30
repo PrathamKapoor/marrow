@@ -2,16 +2,32 @@
 /// chore that passed Prism's gate, or to undo a move.
 namespace marrow
 
-/// Carries out a pending item and returns what changed. The undo record is logged first, and taken
-/// back if the change fails.
-pub fn approve(id: i64, drafts_dir: str) -> FileOp needs { FsWrite, Db } fails { AppError } {
-    let item = Db.get_item(id)?
-    carry_out(item, planned_op(item, drafts_dir), .Approved)?
+/// Carries out a pending item and returns what changed. An approval that an earlier crash left
+/// open in the journal is finished instead, so a repeated call never writes twice.
+pub fn approve(id: i64, drafts_dir: str) -> FileOp needs { FsRead, FsWrite, Db } fails { AppError } {
+    let open = Db.journal_open(id)?
+    let .Some(entry) = open else {
+        let item = Db.get_item(id)?
+        return carry_out(item, planned_op(item, drafts_dir), .Approved)?
+    }
+    // An approval is already under way: finish it and say what it did.
+    let made: Result<(), AppError> = try make_effect(Db.get_item(entry.item_id)?, entry)
+    match move made {
+        .Ok(()) => {
+            Db.journal_mark(entry.id, .Applied, .None)?
+            entry.op.clone()
+        }
+        .Err(e) => {
+            let _ = try Db.journal_mark(entry.id, .Failed, .Some(std.text.show(e)))
+            fail e
+        }
+    }
 }
 
 /// Runs a Pulse chore nobody approved. It checks the gate again here, so nothing upstream can get a
 /// file moved out of its folder, or moved at all without Prism being sure.
-pub fn run_auto(id: i64) -> FileOp needs { FsWrite, Db } fails { AppError } {
+pub fn run_auto(id: i64) -> FileOp needs { FsRead, FsWrite, Db } fails { AppError } {
+    resume_item(id)?
     let item = Db.get_item(id)?
     let .MoveFile { src, dst } = item.action.clone() else { fail AppError.NotAutomatic { id } }
     let folder = std.path.parent(src) catch { _ => fail AppError.NotAutomatic { id } }
@@ -44,31 +60,115 @@ pub fn undo(id: i64) -> FileOp needs { FsWrite, Db } fails { AppError } {
 
 pub fn can_undo(item: Item) -> bool { item.action is .MoveFile { .. } && (item.status is .Approved | .AutoDone) }
 
-priv fn carry_out(item: Item, op: FileOp, done: Status) -> FileOp needs { FsWrite, Db, FsRead } fails { AppError } {
+priv fn carry_out(item: Item, op: FileOp, done: Status) -> FileOp needs { FsRead, FsWrite, Db } fails { AppError } {
     let id = item.id
-    let intent = Db.begin_approval(id, op, done, item.revision, content_hash(item, op))?
-    let changed: Result<(), AppError> = try run_op(item, op)
-    if move changed is .Err(e) {
+    let what = expected(item, op)?
+    let intent = Db.begin_approval(id, op, done, item.revision, what.hash, what.size)?
+    let made: Result<(), AppError> = try make_effect(item, intent)
+    if move made is .Err(e) {
+        // Nothing was published, so the approval is taken back and the item is pending again.
         let undone: Result<(), AppError> = try Db.cancel_approval(id, intent.undo_id)
         if undone is .Err(why) {
             fail AppError.Stuck { id, detail: "${std.text.show(e)}, then ${std.text.show(why)}" }
         }
         fail e
     }
-    // The effect happened. If this mark fails, the intent stays open and reconciliation settles
-    // it by looking at the disk; the change itself is never taken back here.
+    // The effect is on disk and verified. If this mark fails, the intent stays open and
+    // reconciliation settles it; the change itself is never taken back here.
     let _ = try Db.journal_mark(intent.id, .Applied, .None)
-    op.clone()
+    intent.op.clone()
 }
 
-/// What the effect must produce to count as done: for a draft, a hash of the exact bytes; for a
-/// move, the source file's size and modified time as its identity.
-priv fn content_hash(item: Item, op: FileOp) -> str needs { FsRead } fails { AppError } {
+/// What the effect must produce to count as done: for a draft, the hash and length of the exact
+/// bytes; for a move, the source file's size and modified time as its identity.
+priv fn expected(item: Item, op: FileOp) -> Expected needs { FsRead } fails { AppError } {
     match item.action {
-        .SaveDraft => std.enc.hex_32(std.hash.blake3(std.bytes.of_str(draft_text(item))))
+        .SaveDraft => {
+            let text = draft_text(item)
+            Expected { hash: std.enc.hex_32(std.hash.blake3(std.bytes.of_str(text))), size: text.len().to_i64() }
+        }
         .MoveFile { src, .. } => {
             let stamp = FsRead.stamp_of(src)?
-            "move:${stamp.size}:${stamp.modified}"
+            Expected { hash: "move:${stamp.size}:${stamp.modified}", size: stamp.size.to_i64() }
+        }
+    }
+}
+
+@derive(std.Eq, std.Show)
+priv struct Expected { hash: str, size: i64 }
+
+/// Carries the journal's operation out on the disk, and refuses unless what lands matches what
+/// the journal promised.
+priv fn make_effect(item: Item, intent: JournalEntry) needs { FsRead, FsWrite, Db } fails { AppError } {
+    let _ = Db.journal_mark(intent.id, .Applying, .None)?
+    match intent.op.op_type {
+        "save_draft" => make_draft(intent, draft_text(item))?
+        "move_file" => make_move(intent)?
+        _ => fail AppError.BadRow { detail: "journal op ${intent.op.op_type}" }
+    }
+}
+
+/// Writes the draft to a staged file beside its destination, then publishes it only if nothing is
+/// already there. What lands is hashed; a destination holding something else is never touched.
+priv fn make_draft(intent: JournalEntry, text: str) needs { FsWrite } fails { AppError } {
+    let staged = "${intent.op.dst_path}.part-${intent.id}"
+    if FsWrite.has_file(intent.op.dst_path) {
+        // Something stands at the destination. If it is exactly what this approval wrote before
+        // an interruption, the work is already done; anything else is left untouched.
+        let there = std.enc.hex_32(std.hash.blake3(FsWrite.read_own(intent.op.dst_path)?))
+        if there == intent.content_hash { return }
+        fail AppError.AlreadyExists { path: intent.op.dst_path.clone() }
+    }
+    if FsWrite.has_file(staged) { FsWrite.remove(staged)? }
+    FsWrite.write_new(staged, text)?
+    let wrote = FsWrite.publish_new(staged, intent.op.dst_path)?
+    if wrote != intent.content_hash { fail AppError.Stuck { id: intent.item_id, detail: "published bytes don't match the approval" } }
+}
+
+/// Moves the file only while it is still exactly what was approved, and counts the move as done
+/// only when the copy at the destination is the same file.
+priv fn make_move(intent: JournalEntry) needs { FsRead, FsWrite } fails { AppError } {
+    let src = intent.op.src_path
+    let dst = intent.op.dst_path
+    if FsWrite.has_file(dst) {
+        let there = FsRead.stamp_of(dst)?
+        if "move:${there.size}:${there.modified}" == intent.content_hash {
+            // The move already happened; a source still standing too means nobody moved it.
+            if FsWrite.has_file(src) { fail AppError.AlreadyExists { path: src.clone() } }
+            return
+        }
+        fail AppError.AlreadyExists { path: dst.clone() }
+    }
+    let here = FsRead.stamp_of(src)?
+    if "move:${here.size}:${here.modified}" != intent.content_hash { fail AppError.Missing { path: src.clone() } }
+    FsWrite.move_new(src, dst)?
+    let moved = FsRead.stamp_of(dst)?
+    if "move:${moved.size}:${moved.modified}" != intent.content_hash { fail AppError.Stuck { id: intent.item_id, detail: "the moved file is not the approved one" } }
+}
+
+/// Finishes an approval a crash interrupted, by looking at the disk: done work is marked done,
+/// impossible work is quarantined with its reason, and nothing is written twice.
+pub fn resume_item(id: i64) needs { FsRead, FsWrite, Db } fails { AppError } {
+    let open = Db.journal_open(id)?
+    let .Some(entry) = open else { return }
+    let made: Result<(), AppError> = try make_effect(Db.get_item(entry.item_id)?, entry)
+    match move made {
+        .Ok(()) => Db.journal_mark(entry.id, .Applied, .None)?
+        .Err(e) => {
+            // Quarantine, never a false success: the item keeps its approval and Activity says so.
+            let _ = try Db.journal_mark(entry.id, .Failed, .Some(std.text.show(e)))
+        }
+    }
+}
+
+/// Finishes every approval still open in the journal. A failure on one item is recorded on that
+/// item and never stops the rest.
+pub fn reconcile() needs { FsRead, FsWrite, Db } {
+    for entry in Db.journal_open_all()? {
+        let made: Result<(), AppError> = try make_effect(Db.get_item(entry.item_id)?, entry)
+        match move made {
+            .Ok(()) => { let _ = try Db.journal_mark(entry.id, .Applied, .None) }
+            .Err(e) => { let _ = try Db.journal_mark(entry.id, .Failed, .Some(std.text.show(e))) }
         }
     }
 }
@@ -90,14 +190,6 @@ pub fn planned_op(item: Item, drafts_dir: str) -> FileOp {
             FileOp { op_type: "save_draft", src_path: "", dst_path: std.path.join(drafts_dir, "${item.id}-${slug(item.draft_title)}$suffix.md") }
         }
         .MoveFile { src, dst } => FileOp { op_type: MOVE_OP, src_path: src.clone(), dst_path: dst.clone() }
-    }
-}
-
-priv fn run_op(item: Item, op: FileOp) needs { FsWrite } fails { AppError } {
-    match item.action {
-        // The same bytes the journal hashed, in the language on screen when it was approved.
-        .SaveDraft => FsWrite.write_new(op.dst_path, draft_text(item))?
-        .MoveFile { src, dst } => FsWrite.move_new(src, dst)?
     }
 }
 
