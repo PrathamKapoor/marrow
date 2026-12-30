@@ -1,5 +1,6 @@
 import { failure, guard, problem } from "@/lib/guard";
 import { boundedRequest } from "@/lib/body";
+import { imageKind, imagePixels, inspectPdf } from "@/lib/inspect";
 import { ASK, ASK_MEMO } from "@/lib/prompts";
 import { AppError, draft, FAST_MODEL, MODEL_105B, quickBrief, readDocument, transcribe, type Attachment, type Run } from "@/lib/sarvam";
 import type { RunEvent } from "@/lib/steps";
@@ -7,8 +8,13 @@ import { audioType, clipped, MAX_BODY, MAX_FILE_BYTES, MAX_PROMPT, MAX_TITLE, so
 
 export const maxDuration = 300;
 
-/** Page objects a PDF shows in plain sight. Compressed ones hide theirs, and the size limit covers those. */
+/** Page objects a PDF shows in plain sight. Ones packed into compressed object streams can't be
+    counted here, and a big file of that kind is refused rather than taken on trust. */
 const MAX_PAGES = 10;
+/** The most pixels one picture may declare before its reading cost is beyond this preview. */
+const MAX_PIXELS = 40_000_000;
+/** A PDF whose page count is unknowable is trusted only up to this size. */
+const MAX_UNCOUNTED_PDF = 2_000_000;
 
 /** The most bytes of one capture request: the file, the form around it, and some room. */
 export const MAX_FORM_BYTES = MAX_FILE_BYTES + 100_000;
@@ -24,8 +30,17 @@ async function checkFile(file: File) {
   const { reader } = sortOf(file.name);
   if (reader === "none") throw new AppError("Marrow reads PDFs, images, voice memos and text files.", 415);
   if (reader !== "document") return;
-  const pages = Buffer.from(await file.arrayBuffer()).toString("latin1").match(/\/Type\s*\/Page\b/g)?.length ?? 0;
-  if (pages > MAX_PAGES) throw new AppError(`PDFs here can have ${MAX_PAGES} pages. The Mac app has no page limit.`, 413);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (imageKind(bytes)) {
+    const pixels = imagePixels(bytes);
+    if (pixels !== null && pixels > MAX_PIXELS) throw new AppError("Pictures here can be 40 megapixels. The Mac app has no such limit.", 413);
+    return;
+  }
+  const report = inspectPdf(bytes);
+  if (!report.isPdf) throw new AppError("That file doesn't read as a PDF or picture. Export it again as a PDF, PNG or JPG.", 415);
+  if (report.encrypted) throw new AppError("That PDF is password-protected. Remove the password and try again.", 415);
+  if (report.pages !== null && report.pages > MAX_PAGES) throw new AppError(`PDFs here can have ${MAX_PAGES} pages. The Mac app has no page limit.`, 413);
+  if (report.pages === null && file.size > MAX_UNCOUNTED_PDF) throw new AppError(`PDFs here can have ${MAX_PAGES} pages, and this one's pages are packed where this preview can't count them. A smaller one is fine; the Mac app has no page limit.`, 413);
 }
 
 async function read(file: File, run: Run): Promise<Attachment> {
