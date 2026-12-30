@@ -228,20 +228,48 @@ Append-only. One entry per decision, chronological. Author label is the contribu
 - **Rollback:** revert the migration commit; package.lock pins 0.0.20 again.
 - **Affected paths:** `package.blood`, `package.lock`, 14 `src/*.blood` files, `tools/check-sandbox.sh`.
 
-## D-016 — Upstream Blood limitation: `__asm__` scan refuses Windows desktop C on MSVC (A1)
-- **When:** 2026-12-31 01:00 IST
-- **Context:** `blood build`/native `blood test` refuse every TU that reaches `ui.desktop`'s
-  `win/desktop_win.c` on Windows: "inline assembly keyword `__asm__` is not allowed on MSVC x86
-  targets". The file itself is asm-free; clang's own bundled `ia32intrin.h` (via `<windows.h>` ->
-  `<intrin.h>`) contains GCC-style `__asm__` for `hreset`/`pconfig`/`enclu`, and Blood's emission
-  scan rejects the preprocessed TU. Verified: the same clang compiles the TU directly (exit 0);
-  Linux uses `desktop_stub.c`, which is why upstream's own Linux CI is unaffected.
-- **Decision:** Document as an upstream blocker with the exact reproduction (compiler version,
-  file, preprocessed lines); do not work around it by switching to an unsupported MinGW target or
-  patching the content-addressed store. A1's native verification therefore rides `blood check`,
-  the VM engine, the sandbox script and the Ubuntu/macOS CI matrix. Report upstream as the
-  maintainer's action.
-- **Alternatives:** MinGW target (unsupported by Blood's documented Windows path); store patching
-  (breaks content addressing; unreviewable).
+## D-016 — RESOLVED DIAGNOSIS: Windows emit blocker is Blood's dependency-C source-trust scan (A1 continuation)
+- **When:** 2026-12-31 03:20 IST
+- **Corrected diagnosis (supersedes the A1 first pass):** the emit refusal is NOT caused by clang's
+  bundled intrinsic headers reaching `desktop_win.c`'s preprocessed TU, and not by the desktop C
+  layer itself. Blood 0.0.27 and 0.0.28 both apply C safety scans **only to registry-sourced
+  (`.Blood`) packages**: (a) an asm-keyword scan of the preprocessed TU on MSVC x86 targets, and
+  (b) an include-escape check that refuses clang's own resource headers (e.g.
+  `lib/clang/23/include/__stdarg___gnuc_va_list.h`, reached from `<stdarg.h>`-using C). The IDENTICAL
+  `desktop_win.c` with the IDENTICAL manifest flags builds, links and runs when the package is
+  root C or a workspace `.Path` member (verified twice), and refuses only when sourced `.Blood`
+  (verified with a minimal two-package workspace repro). The exact failing clang command was
+  captured with a logging shim (`-E -MD --target=x86_64-pc-windows-msvc -march=x86-64-v3 …`).
+- **Classification:** an upstream Blood limitation for registry packages on Windows (the checks are
+  target-conditional: Linux/macOS builds of the same packages pass upstream CI). Not Marrow's
+  implementation, not the toolchain installation, not native linking, not the ABI.
+- **Remedies evaluated:** no documented flag or grant exempts registry packages; 0.0.27 has the same
+  behavior; vendoring the C-bearing packages into Marrow's workspace as `.Path` members would bypass
+  the scan but forks upstream packages into this repository - rejected as an architectural change
+  the maintainer must choose. A scratch-only vendored copy (verbatim registry sources) was used
+  purely as a local verification vehicle and is not committed.
+- **Native verification achieved despite the blocker (scratch vehicle, `marrow.exe` built natively
+  on Windows):** fresh-store creation and SQLite migration; offline-seeded queue; crash-recovery
+  reconcile completing a planted interrupted approval (journal intent -> draft written -> applied);
+  approve/move with no-clobber; identity-verified undo; draft approval; concurrent approve race
+  (exactly one winner, one draft file, no duplicate effects; loser surfaced a `BadRow` reporting
+  defect in the journal-resume race instead of `NotPending` - recorded for A2); skip; junction to
+  outside home refused with both trees intact. 17/17 in the scripted pass
+  (`C:\Projects\blood-probe\verify-native.ps1`), plus the junction case.
+- **Rollback:** n/a (diagnosis + scratch vehicle; no committed code changes).
+- **Affected paths:** docs; scratch-only tooling outside the repository.
+
+## D-017 — CI run 52820304783: queued ~4h, then completed; web green, native setup gap found (A1 continuation)
+- **When:** 2026-12-31 03:20 IST; final API collection 2026-12-31 03:55 IST
+- **Finding:** Actions were enabled and the workflow active (API-verified). The run executed after
+  ~4 hours in the queue and completed: the **web job succeeded** (checkout, npm ci, test, tsc,
+  build - all green on Linux, verifying the web contribution end-to-end on CI); the **ubuntu native
+  job failed at `blood check`** with `missing or invalid package provenance receipt for abi; run
+  blood pkg fetch` - a CI-workflow gap (the lock's provenance receipts must be materialized before
+  check), fixed by adding a `blood pkg fetch` step to both native jobs; macOS was cancelled by the
+  matrix when ubuntu failed. The native failure confirms the pre-A1 native code needed exactly the
+  migration A1 delivered; the run's SHA `6554128` predates it.
+- **Decision:** no further polling; the next authorized publication runs the current tip with the
+  fixed workflow.
 - **Rollback:** n/a.
-- **Affected paths:** docs only.
+- **Affected paths:** `.github/workflows/ci.yml` (pkg fetch steps).

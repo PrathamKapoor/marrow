@@ -52,7 +52,7 @@ only in CI (macOS/Linux) — proof level `source + CI-pending` until the draft P
 | ID | Sev | Status | Evidence / commit |
 | --- | --- | --- | --- |
 | XLAT-01 | P0 | CLOSED (web) | `2d99b27` — budget + batched fallback; repro `translate.test.ts`: 6,000-char mispaired replay ends at 25 calls, peak 3, ceiling 50/3; exhausted budget refuses with 429 and no fabricated text. Native translate has no per-line fallback (`source`). |
-| NATIVE-CRASH-SQL | P0 | IMPLEMENTED-UNVERIFIED | `6f39ca2` journal + `b5d2b4d` staged effect and reconciliation: the intent row lands in the same transaction as approval, the effect is staged and verified before it is marked applied, `approve` finishes an interrupted approval instead of refusing, and `list` reconciles on startup. Deterministic crash-window simulations in `executor_tests` (intent-only, effect-only, occupied destination); process-kill/kill -9 failpoints remain owner-run or CI-run (host blocked). |
+| NATIVE-CRASH-SQL | P0 | IMPLEMENTED-PARTIALLY-VERIFIED | `6f39ca2` journal + `b5d2b4d` staged effect and reconciliation: the intent row lands in the same transaction as approval, the effect is staged and verified before it is marked applied, `approve` finishes an interrupted approval instead of refusing, and `list` reconciles on startup. Deterministic crash-window simulations in `executor_tests` (intent-only, effect-only, occupied destination); process-kill/kill -9 failpoints remain owner-run or CI-run (host blocked). |
 | TLS-01 | P0 | PARTIAL | `1d968c3` allowlist verified by check; A1 migrated the transport to Blood 0.0.28's `tls.awslc` backend (AWS-LC, TLS 1.3) with the capability wiring compiler-verified on Windows; still flagged unaudited upstream — D-011 stays an owner decision. |
 | DATE-01 | P1 | CLOSED (web) | `bf41397` — ISO and day-first numeric dates parse with calendar validation; repro `lib.test.ts`. |
 | DATE-02 | P1 | CLOSED (web) | `bf41397` — both chores of "22 and 23 January" are kept in reading order; the old expectation enshrining the defect was corrected. |
@@ -97,3 +97,20 @@ only in CI (macOS/Linux) — proof level `source + CI-pending` until the draft P
 - Blood 0.0.20 on Windows: experimental source build only; not installed here. CI covers macOS/Linux.
 - Signed/notarized release, LICENSE choice, provider spend ceiling configuration, live smoke tests,
   bilingual semantic study: maintainer/owner decisions (tracked in decisions.md).
+
+## A1 continuation appendix (2026-12-31)
+
+- **D-016 resolved:** the Windows emit blocker is Blood's dependency-C source-trust scanning (asm
+  keyword scan on MSVC targets + include-escape refusing clang resource headers), applied only to
+  registry-sourced packages; identical C builds and runs as root/workspace C. Minimal repro and
+  exact failing command recorded in `decisions.md` D-016. A scratch-only vendored-desktop build of
+  the real app was produced and driven natively on Windows (not committed): see D-016's
+  verification list and `C:\Projects\blood-probe\verify-native.ps1` (17/17) plus the junction case.
+- **Native runtime results (Windows, `marrow.exe` from the scratch vehicle):** fresh-store SQLite
+  creation/migration; offline seed; crash-recovery reconcile completing a planted interrupted
+  approval; approve/move (no-clobber); identity-verified undo; draft approval; concurrent approve
+  race with exactly one winner and no duplicate effects (loser's `BadRow` reporting defect recorded
+  for A2); skip; junction-to-outside-home refused with both trees intact.
+- **CI run 52820304783 collected:** web job SUCCESS; ubuntu native failed at `blood check` on the
+  pre-A1 code with a missing provenance receipt (workflow gap, fixed by `blood pkg fetch` steps);
+  macOS cancelled. D-017 updated.

@@ -41,6 +41,8 @@ jobs:
           sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.20
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
+      # The provenance receipts in package.lock must be materialized before any check can run.
+      - run: blood pkg fetch
       - run: blood check
       - run: blood test
       - run: bash tools/check-sandbox.sh
@@ -108,6 +110,7 @@ jobs:
           Expand-Archive blood.zip -DestinationPath "$env:RUNNER_TEMP\blood"
           Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\blood\bin"
 
+      - run: blood pkg fetch
       - run: blood check
 
       - name: VM-engine tests
