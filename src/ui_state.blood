@@ -646,6 +646,7 @@ pub fn error_line(e: AppError) -> str {
         .BadLanguage { code } => "Marrow doesn't speak $code."
         .NotFound { id } => "Item $id is gone."
         .NotPending { id, status } => "Item $id is already ${std.text.show(status)}."
+        .Stale { id } => "Item $id changed while you were reading it. Approve what is there now."
         .Sql { detail } => "The queue can't be read or saved: ${clipped(detail, MAX_DETAIL)}"
         .BadRow { detail } => "The queue has a broken row: ${clipped(detail, MAX_DETAIL)}"
         .Stuck { id, detail } => "Item $id says approved, but nothing changed on disk: ${clipped(detail, MAX_DETAIL)}"

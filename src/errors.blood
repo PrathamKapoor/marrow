@@ -25,6 +25,8 @@ pub enum AppError {
     // Db
     NotFound { id: i64 },
     NotPending { id: i64, status: Status },
+    /// The item changed since it was read, so what the approver saw is not what is queued.
+    Stale { id: i64 },
     Sql { detail: str },
     /// A stored row doesn't decode into its type.
     BadRow { detail: str },

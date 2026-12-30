@@ -44,18 +44,42 @@ pub fn undo(id: i64) -> FileOp needs { FsWrite, Db } fails { AppError } {
 
 pub fn can_undo(item: Item) -> bool { item.action is .MoveFile { .. } && (item.status is .Approved | .AutoDone) }
 
-priv fn carry_out(item: Item, op: FileOp, done: Status) -> FileOp needs { FsWrite, Db } fails { AppError } {
+priv fn carry_out(item: Item, op: FileOp, done: Status) -> FileOp needs { FsWrite, Db, FsRead } fails { AppError } {
     let id = item.id
-    let undo_id = Db.begin_approval(id, op, done)?
+    let intent = Db.begin_approval(id, op, done, item.revision, content_hash(item, op))?
     let changed: Result<(), AppError> = try run_op(item, op)
     if move changed is .Err(e) {
-        let undone: Result<(), AppError> = try Db.cancel_approval(id, undo_id)
+        let undone: Result<(), AppError> = try Db.cancel_approval(id, intent.undo_id)
         if undone is .Err(why) {
             fail AppError.Stuck { id, detail: "${std.text.show(e)}, then ${std.text.show(why)}" }
         }
         fail e
     }
+    // The effect happened. If this mark fails, the intent stays open and reconciliation settles
+    // it by looking at the disk; the change itself is never taken back here.
+    let _ = try Db.journal_mark(intent.id, .Applied, .None)
     op.clone()
+}
+
+/// What the effect must produce to count as done: for a draft, a hash of the exact bytes; for a
+/// move, the source file's size and modified time as its identity.
+priv fn content_hash(item: Item, op: FileOp) -> str needs { FsRead } fails { AppError } {
+    match item.action {
+        .SaveDraft => std.enc.hex_32(std.hash.blake3(std.bytes.of_str(draft_text(item))))
+        .MoveFile { src, .. } => {
+            let stamp = FsRead.stamp_of(src)?
+            "move:${stamp.size}:${stamp.modified}"
+        }
+    }
+}
+
+/// The exact words approving this item writes, in the language on screen when it was approved.
+priv fn draft_text(item: Item) -> str {
+    let (title, body) = match item.translation {
+        .Some(t) => (t.title.clone(), t.body.clone())
+        .None => (item.draft_title.clone(), item.draft_body.clone())
+    }
+    "# $title\n\n$body\n"
 }
 
 /// The file change that approving `item` makes. The window shows its paths before asking.
@@ -71,14 +95,8 @@ pub fn planned_op(item: Item, drafts_dir: str) -> FileOp {
 
 priv fn run_op(item: Item, op: FileOp) needs { FsWrite } fails { AppError } {
     match item.action {
-        .SaveDraft => {
-            // The language on screen when it was approved.
-            let (title, body) = match item.translation {
-                .Some(t) => (t.title.clone(), t.body.clone())
-                .None => (item.draft_title.clone(), item.draft_body.clone())
-            }
-            FsWrite.write_new(op.dst_path, "# $title\n\n$body\n")?
-        }
+        // The same bytes the journal hashed, in the language on screen when it was approved.
+        .SaveDraft => FsWrite.write_new(op.dst_path, draft_text(item))?
         .MoveFile { src, dst } => FsWrite.move_new(src, dst)?
     }
 }
