@@ -38,4 +38,37 @@ export function advance(steps: Step[], event: RunEvent): Step[] {
   return steps;
 }
 
+const isTool = (v: unknown): v is Tool => typeof v === "string" && v in CALLS;
+const str = (v: unknown): v is string => typeof v === "string";
+
+/** One NDJSON line as an event, or null when it isn't one of ours. Unknown extra fields ride along. */
+export function parseRunEvent(line: string): RunEvent | null {
+  let got: unknown;
+  try {
+    got = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!got || typeof got !== "object" || Array.isArray(got)) return null;
+  const e = got as Record<string, unknown>;
+  switch (e.type) {
+    case "start":
+      return typeof e.id === "number" && isTool(e.tool) && str(e.doing) && str(e.input)
+        ? { type: "start", id: e.id, tool: e.tool, doing: e.doing, input: e.input }
+        : null;
+    case "done":
+      return typeof e.id === "number" && typeof e.ms === "number" && str(e.result) && (e.output === undefined || str(e.output))
+        ? { type: "done", id: e.id, ms: e.ms, result: e.result, output: e.output }
+        : null;
+    case "ready":
+      return str(e.title) && str(e.body) && str(e.summary) && str(e.extract)
+        ? { type: "ready", title: e.title, body: e.body, summary: e.summary, extract: e.extract }
+        : null;
+    case "failed":
+      return str(e.error) ? { type: "failed", error: e.error } : null;
+    default:
+      return null;
+  }
+}
+
 export const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
