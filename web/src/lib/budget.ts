@@ -24,7 +24,7 @@ export class Budget {
   private unitsLeft: number;
   private running = 0;
   private readonly queue: Waiter[] = [];
-  private readonly concurrent: number;
+  readonly concurrent: number;
   private readonly until: number;
   private readonly now: () => number;
 

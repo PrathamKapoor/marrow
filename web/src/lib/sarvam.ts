@@ -1,4 +1,5 @@
 /** Every call to Sarvam. Imported by route handlers only, so the key never reaches the browser. */
+import { Budget, BudgetExhausted, pool } from "./budget.ts";
 import { checkDates } from "./dates.ts";
 import { parseRefined, REFINE_SYSTEM, type Refined } from "./refine.ts";
 import * as P from "./prompts.ts";
@@ -25,29 +26,59 @@ export class AppError extends Error {
   }
 }
 
-async function send(path: string, init: RequestInit): Promise<Response> {
+async function send(path: string, init: RequestInit, spend?: { budget: Budget; units: number }): Promise<Response> {
   const key = process.env.SARVAM_API_KEY;
   if (!key) throw new AppError("This preview has no Sarvam key set, so nothing can run.", 503);
-  let res: Response;
-  try {
-    res = await fetch(API + path, {
-      ...init,
-      headers: { ...init.headers, "api-subscription-key": key },
-      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
-    });
-  } catch (e) {
-    console.error("sarvam", path, (e as Error).name);
-    throw new AppError("Sarvam didn't answer. Try again.", 504);
+  // One call, at most two retries, and only for the statuses where trying again can help. A
+  // validation error or a refused key is never retried.
+  const RETRYABLE = new Set([429, 500, 502, 503, 504]);
+  for (let attempt = 1; ; attempt++) {
+    let held = false;
+    try {
+      if (spend) {
+        await spend.budget.enter();
+        held = true;
+        spend.budget.charge(spend.units);
+      }
+      const timer = spend ? spend.budget.signal(init.signal ?? undefined) : undefined;
+      let res: Response;
+      try {
+        res = await fetch(API + path, {
+          ...init,
+          headers: { ...init.headers, "api-subscription-key": key },
+          signal: timer ? timer.signal : AbortSignal.timeout(CALL_TIMEOUT_MS),
+        });
+      } finally {
+        timer?.cancel();
+      }
+      if (res.ok) return res;
+      const body = clipped(await res.text().catch(() => ""), 300);
+      // For the server log only. The visitor gets the plain sentence.
+      console.error("sarvam", path, res.status, body);
+      if (RETRYABLE.has(res.status) && attempt < 3) {
+        const asked = Number(res.headers.get("retry-after"));
+        const wait = Math.min(Math.max(Number.isFinite(asked) && asked > 0 ? asked * 1000 : 0, 500 * 2 ** (attempt - 1) + Math.floor(Math.random() * 250)), 5_000);
+        // The slot is held while waiting; the wait is bounded, so the cap on live requests holds.
+        if (!spend || wait <= spend.budget.msLeft) {
+          await pause(wait);
+          continue;
+        }
+      }
+      if (body.includes("maximum limit of 30 seconds")) throw new AppError("Recordings here can be 30 seconds long. The Mac app takes longer ones.", 413);
+      if (body.includes("Failed to read the file")) throw new AppError("That file can't be read. Export it again, as .m4a, .mp3 or .wav for sound.", 422);
+      if (res.status === 401 || res.status === 403) throw new AppError("Sarvam refused this preview's key.", 503);
+      if (res.status === 429) throw new AppError("Sarvam is busy. Wait a minute and try again.", 503);
+      throw new AppError(`Sarvam couldn't do that (${res.status}). Try again.`);
+    } catch (e) {
+      if (e instanceof AppError) throw e;
+      if (e instanceof BudgetExhausted) throw new AppError("That grew too expensive for this preview. Try again.", 429);
+      if (init.signal?.aborted) throw e;
+      console.error("sarvam", path, (e as Error).name);
+      throw new AppError("Sarvam didn't answer. Try again.", 504);
+    } finally {
+      if (held) spend?.budget.release();
+    }
   }
-  if (res.ok) return res;
-  const body = clipped(await res.text().catch(() => ""), 300);
-  // For the server log only. The visitor gets the plain sentence.
-  console.error("sarvam", path, res.status, body);
-  if (body.includes("maximum limit of 30 seconds")) throw new AppError("Recordings here can be 30 seconds long. The Mac app takes longer ones.", 413);
-  if (body.includes("Failed to read the file")) throw new AppError("That file can't be read. Export it again, as .m4a, .mp3 or .wav for sound.", 422);
-  if (res.status === 401 || res.status === 403) throw new AppError("Sarvam refused this preview's key.", 503);
-  if (res.status === 429) throw new AppError("Sarvam is busy. Wait a minute and try again.", 503);
-  throw new AppError(`Sarvam couldn't do that (${res.status}). Try again.`);
 }
 
 const postJson = async (path: string, body: unknown) =>
@@ -144,13 +175,13 @@ export async function quickBrief(text: string): Promise<{ title: string; summary
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-/** Reads a job, riding out a few failures in a row. Reading costs nothing, unlike starting a job. */
+/** Reads a job, riding out a few network failures in a row. Reading costs nothing, unlike starting a job. Only the "didn't answer" failure is ridden out: a refused key, a bad reply or a spent budget is not worth a second try. */
 async function getPatiently(path: string) {
   for (let failures = 1; ; failures++) {
     try {
       return await (await send(path, {})).json();
     } catch (e) {
-      if (failures >= MAX_GET_FAILURES) throw e;
+      if (!(e instanceof AppError) || e.status !== 504 || failures >= MAX_GET_FAILURES) throw e;
       await pause(DOC_POLL_MS);
     }
   }
@@ -219,39 +250,80 @@ export async function triage(state: Facts): Promise<Verdict> {
 
 // --- Translate ---
 
-async function translateChunk(input: string, from: LangCode, to: LangCode): Promise<string> {
+async function translateChunk(input: string, from: LangCode, to: LangCode, budget: Budget): Promise<string> {
   if (from === to) return input;
-  const reply = await postJson("/translate", {
-    model: "sarvam-translate:v1",
-    mode: "formal",
-    input,
-    source_language_code: from,
-    target_language_code: to,
-  });
+  // One unit per ~1,000 characters of input, at least one.
+  const units = Math.max(1, Math.ceil([...input].length / 1000));
+  const reply = await (await send("/translate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "sarvam-translate:v1",
+      mode: "formal",
+      input,
+      source_language_code: from,
+      target_language_code: to,
+    }),
+  }, { budget, units })).json();
   if (typeof reply?.translated_text !== "string" || !reply.translated_text.trim()) throw badReply();
   return reply.translated_text.trim();
 }
 
-/** Translates a passage. Translate sometimes adds an item of its own to a list, so a reply with other lines than the passage is done again line by line. */
-async function translateLines(core: string, from: LangCode, to: LangCode): Promise<string> {
-  const whole = withMarkers(core, await translateChunk(core, from, to));
-  if (lineCount(whole) === lineCount(core)) return whole;
-  const lines = core.split("\n").map(async (line) => (line.trim() ? withMarkers(line, (await translateChunk(line, from, to)).replace(/\s*\n\s*/g, " ")) : line));
-  return (await Promise.all(lines)).join("\n");
+/** A passage as blocks of at most `per` non-empty lines, empty lines riding along with their block. */
+function lineBlocks(core: string, per: number): string[] {
+  const blocks: string[] = [];
+  let block: string[] = [];
+  let filled = 0;
+  for (const line of core.split("\n")) {
+    block.push(line);
+    if (line.trim()) filled += 1;
+    if (filled >= per) {
+      blocks.push(block.join("\n"));
+      block = [];
+      filled = 0;
+    }
+  }
+  if (block.length) blocks.push(block.join("\n"));
+  return blocks;
 }
 
-export async function translateDraft({ title, body }: Draft, to: LangCode): Promise<Draft> {
+/** A list short enough that redoing it line by line stays bounded. */
+const MAX_SINGLE_LINES = 12;
+
+/** Translates a passage. Translate sometimes adds an item of its own to a list, so a reply with other lines than the passage is done again — in small blocks, never one call per line. */
+async function translateLines(core: string, from: LangCode, to: LangCode, budget: Budget): Promise<string> {
+  const whole = withMarkers(core, await translateChunk(core, from, to, budget));
+  if (lineCount(whole) === lineCount(core)) return whole;
+  if (lineCount(core) <= MAX_SINGLE_LINES) {
+    const lines = await pool(core.split("\n"), budget.concurrent, async (line) =>
+      line.trim() ? withMarkers(line, (await translateChunk(line, from, to, budget)).replace(/\s*\n\s*/g, " ")) : line);
+    return lines.join("\n");
+  }
+  // Long passages are redone a block at a time, in order. A block whose reply still doesn't pair
+  // up is left as it came back rather than retried forever; the drift is shown to the reader.
+  const blocks = lineBlocks(core, 8);
+  const made: string[] = [];
+  for (const block of blocks) made.push(withMarkers(block, await translateChunk(block, from, to, budget)));
+  return made.join("\n");
+}
+
+/** What one open draft's translation may spend. Calls bind first: the batching fallback for a
+    6,000-character draft ends near 25 calls and 50 units, and retries may spend the rest. */
+export const TRANSLATE_BUDGET = { calls: 40, units: 60, concurrent: 3, ms: 50_000 };
+
+export async function translateDraft({ title, body }: Draft, to: LangCode, spend?: Budget): Promise<Draft> {
+  const budget = spend ?? new Budget(TRANSLATE_BUDGET);
   // Taken from the text, because a wrong source language comes back as English without an error.
   const from = writtenIn(body);
-  const parts = chunks(body, 1800).map(async (chunk) => {
+  const parts = await pool(chunks(body, 1800), budget.concurrent, async (chunk) => {
     const core = chunk.trim();
     if (!core) return chunk;
     const start = chunk.indexOf(core);
-    const text = await translateLines(core, from, to);
+    const text = await translateLines(core, from, to, budget);
     return chunk.slice(0, start) + text + chunk.slice(start + core.length);
   });
-  const [heading, ...texts] = await Promise.all([translateChunk(title, writtenIn(title), to), ...parts]);
-  return { title: heading, body: texts.join("") };
+  const heading = await translateChunk(title, writtenIn(title), to, budget);
+  return { title: heading, body: parts.join("") };
 }
 
 // --- Bulbul ---

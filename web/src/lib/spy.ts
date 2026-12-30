@@ -4,7 +4,7 @@ export type Recorded = { path: string; method: string; body: string; at: number 
 
 export type Asked = { path: string; method: string; body: string };
 
-export type Responder = (asked: Asked, at: number) => Response;
+export type Responder = (asked: Asked, at: number) => Response | Promise<Response>;
 
 export class SarvamSpy {
   readonly calls: Recorded[] = [];
