@@ -30,12 +30,46 @@ export function allow(route: keyof typeof PER_VISITOR, visitor: string, now = Da
 /** Refuses other sites' pages and visitors who are over the limit. */
 export function guard(route: keyof typeof PER_VISITOR, req: Request) {
   const origin = req.headers.get("origin");
-  if (!origin || !URL.canParse(origin) || new URL(origin).host !== req.headers.get("host")) {
-    throw new AppError("This only answers its own page.", 403);
+  if (!origin || !originOk(origin)) throw new AppError("This only answers its own page.", 403);
+  if (!allow(route, visitorId(req))) throw new AppError("That's the limit for this preview. Try again in ten minutes.", 429);
+}
+
+/**
+ * The origins this preview answers its own page from, scheme, host and port all compared. On
+ * Vercel the platform names the deployment in VERCEL_URL; anything else an operator lists in
+ * MARROW_ALLOWED_ORIGINS, comma apart. The request's own Host header is never trusted: a visitor
+ * can send any Host they like.
+ */
+export function originOk(origin: string): boolean {
+  let seen: URL;
+  try {
+    seen = new URL(origin);
+  } catch {
+    return false;
   }
-  // Vercel sets this header itself, so a visitor can't choose it.
-  const visitor = req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local";
-  if (!allow(route, visitor)) throw new AppError("That's the limit for this preview. Try again in ten minutes.", 429);
+  if (seen.protocol !== "https:" && seen.protocol !== "http:") return false;
+  const listed = (process.env.MARROW_ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const deployed = process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : [];
+  const allowed = [...deployed, ...listed];
+  if (!allowed.length) {
+    // Outside a deployment, only the page on the same machine may call in.
+    return seen.hostname === "localhost" || seen.hostname === "127.0.0.1" || seen.hostname === "[::1]";
+  }
+  return allowed.some((candidate) => {
+    try {
+      return seen.origin === new URL(candidate).origin;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** Who a request counts as, for the per-visitor limit. On Vercel the platform sets x-real-ip
+    itself, so a visitor can't choose it. Away from a deployment there is no trusted address, so
+    everyone shares one "local" bucket; the runbook explains a shared store for many processes. */
+export function visitorId(req: Request): string {
+  if (process.env.VERCEL) return req.headers.get("x-real-ip")?.trim() || "unknown";
+  return "local";
 }
 
 /** The JSON body of a request, no larger than `max` bytes. */

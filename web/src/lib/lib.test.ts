@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { parseRefined } from "./refine.ts";
 import { checkDates, datesIn, sortDatedLists } from "./dates.ts";
-import { allow, guard } from "./guard.ts";
+import { allow, guard, originOk, visitorId } from "./guard.ts";
 import * as prompts from "./prompts.ts";
 import { FAST_MODEL, gate, MODEL_105B, translateDraft, VOICES } from "./sarvam.ts";
 import { advance, type RunEvent } from "./steps.ts";
@@ -76,10 +76,51 @@ test("a visitor is stopped at the limit, and other sites are refused", () => {
   assert.equal(allow("capture", "1.2.3.4", 1), false);
   assert.ok(allow("capture", "5.6.7.8", 1));
   assert.ok(allow("capture", "1.2.3.4", 10 * 60_000));
-  const from = (origin?: string) => new Request("http://marrow.test/api/speak", { headers: { host: "marrow.test", ...(origin && { origin }) } });
+  const from = (origin?: string, host = "marrow.test"): Request =>
+    new Request("http://marrow.test/api/speak", { headers: { host, ...(origin && { origin }) } });
   assert.throws(() => guard("speak", from("https://elsewhere.test")), /its own page/);
   assert.throws(() => guard("speak", from()), /its own page/);
-  assert.doesNotThrow(() => guard("speak", from("http://marrow.test")));
+  // A spoofed Host that matches a spoofed Origin is still refused: the allowlist decides, not the
+  // request's own headers.
+  assert.throws(() => guard("speak", from("https://evil.test", "evil.test")), /its own page/);
+  // The page's own origin is allowed, whatever its Host header says.
+  assert.doesNotThrow(() => guard("speak", from("http://localhost:3000", "elsewhere.test")));
+});
+
+test("the origin must match the deployment origin, scheme and all", () => {
+  const keep = { ...process.env };
+  try {
+    process.env.VERCEL_URL = "marrow-rushil.vercel.app";
+    delete process.env.MARROW_ALLOWED_ORIGINS;
+    assert.ok(originOk("https://marrow-rushil.vercel.app"));
+    assert.equal(originOk("http://marrow-rushil.vercel.app"), false, "scheme flip");
+    assert.equal(originOk("https://marrow-rushil.vercel.app.evil.test"), false);
+    assert.equal(originOk("https://evil.test"), false);
+    process.env.MARROW_ALLOWED_ORIGINS = "https://mirror.test";
+    assert.ok(originOk("https://mirror.test"));
+    delete process.env.VERCEL_URL;
+    delete process.env.MARROW_ALLOWED_ORIGINS;
+    assert.ok(originOk("http://localhost:3000"), "local dev");
+    assert.equal(originOk("https://marrow.test"), false);
+  } finally {
+    for (const name of Object.keys(process.env)) if (!(name in keep)) delete process.env[name];
+    Object.assign(process.env, keep);
+  }
+});
+
+test("the visitor is named by the platform, not by a header a client can send", () => {
+  const keep = process.env.VERCEL;
+  try {
+    const req = new Request("http://marrow.test/", { headers: { "x-real-ip": "1.2.3.4", "x-forwarded-for": "9.9.9.9" } });
+    delete process.env.VERCEL;
+    assert.equal(visitorId(req), "local");
+    process.env.VERCEL = "1";
+    assert.equal(visitorId(req), "1.2.3.4");
+    assert.equal(visitorId(new Request("http://marrow.test/")), "unknown");
+  } finally {
+    if (keep === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = keep;
+  }
 });
 
 test("a run's steps follow its events, and a failure only marks the call that was running", () => {
