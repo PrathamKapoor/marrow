@@ -1,5 +1,19 @@
 # Marrow audit closure ledger
 
+> **A1 status (2026-12-31, Blood 0.0.28 on native Windows).** The compiler migration to 0.0.28 is
+> verified: official windows-x86_64 archive (SHA-256 096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b,
+> checked against the release's SHA256SUMS.txt), clang 23.1.7 extracted non-elevated, `blood check`
+> passes with zero errors on the full source, `blood test --engine vm` executes 28/28 tests with
+> zero failures and zero check-refusals, and `tools/check-sandbox.sh` passes all ten capability
+> assertions on Windows. **Native emit of the app and its native test binaries is blocked by an
+> upstream Blood limitation:** `ui.desktop`'s `win/desktop_win.c` TU is refused because clang's own
+> bundled `ia32intrin.h` (reached via `<windows.h>` -> `<intrin.h>`) contains GCC-style `__asm__`
+> (`hreset`, `pconfig`, `enclu`), which Blood's emission scan rejects on MSVC x86 targets; verified
+> by compiling the TU directly with the same clang (exit 0). Full native test execution therefore
+> rides the Ubuntu/macOS CI jobs, whose `ui.desktop` path is the no-op `desktop_stub.c`. Linux-first
+> remains the shipping story until upstream accepts such TUs on Windows.
+
+Contributor working ledger for the 39 audited findings.
 Contributor working ledger for the 39 audited findings. Baseline inspected at upstream
 `main` = `407366964aad54075a6d1f10c5108ca81fb1c640` ("feat: port to Linux and add CI"),
 two commits after the historical audit snapshot `d0b98090925502f82e73ca9d8282b3c80071801c`.
@@ -38,8 +52,8 @@ only in CI (macOS/Linux) — proof level `source + CI-pending` until the draft P
 | ID | Sev | Status | Evidence / commit |
 | --- | --- | --- | --- |
 | XLAT-01 | P0 | CLOSED (web) | `2d99b27` — budget + batched fallback; repro `translate.test.ts`: 6,000-char mispaired replay ends at 25 calls, peak 3, ceiling 50/3; exhausted budget refuses with 429 and no fabricated text. Native translate has no per-line fallback (`source`). |
-| NATIVE-CRASH-SQL | P0 | CLOSED (pending native CI) | `6f39ca2` journal + `b5d2b4d` staged effect and reconciliation: the intent row lands in the same transaction as approval, the effect is staged and verified before it is marked applied, `approve` finishes an interrupted approval instead of refusing, and `list` reconciles on startup. Deterministic crash-window simulations in `executor_tests` (intent-only, effect-only, occupied destination); process-kill/kill -9 failpoints remain owner-run or CI-run (host blocked). |
-| TLS-01 | P0 | PARTIAL | `1d968c3` — every native provider request must be https on api.sarvam.ai, checked at the three shared request builders. Replacing the pre-alpha `http.tls` transport with the platform's TLS stack is recorded as an owner decision (D-011): it changes signed packaging and native dependencies. |
+| NATIVE-CRASH-SQL | P0 | IMPLEMENTED-UNVERIFIED | `6f39ca2` journal + `b5d2b4d` staged effect and reconciliation: the intent row lands in the same transaction as approval, the effect is staged and verified before it is marked applied, `approve` finishes an interrupted approval instead of refusing, and `list` reconciles on startup. Deterministic crash-window simulations in `executor_tests` (intent-only, effect-only, occupied destination); process-kill/kill -9 failpoints remain owner-run or CI-run (host blocked). |
+| TLS-01 | P0 | PARTIAL | `1d968c3` allowlist verified by check; A1 migrated the transport to Blood 0.0.28's `tls.awslc` backend (AWS-LC, TLS 1.3) with the capability wiring compiler-verified on Windows; still flagged unaudited upstream — D-011 stays an owner decision. |
 | DATE-01 | P1 | CLOSED (web) | `bf41397` — ISO and day-first numeric dates parse with calendar validation; repro `lib.test.ts`. |
 | DATE-02 | P1 | CLOSED (web) | `bf41397` — both chores of "22 and 23 January" are kept in reading order; the old expectation enshrining the defect was corrected. |
 | DATE-03 | P2 | CLOSED (web) | `bf41397` — 31 February and non-leap 29 February are refused; ambiguous numeric forms are marked `guess` and never drive sorting, obligations or exports. |
@@ -54,25 +68,24 @@ only in CI (macOS/Linux) — proof level `source + CI-pending` until the draft P
 | LIVE-01 | P1 | PARTIAL | gate hardening `31e2560`/`163ee34` makes unasked moves rarer; a full copy review of Pulse's UI claims against behaviour is pending. |
 | LIVE-02 | P1 | OPEN | no semantic/entity alignment validation on translation output. |
 | NATIVE-AUTO-SYMLINK | P1 | MITIGATED-PARTIAL | resolve-then-check at `files.blood:91-111`; TOCTOU remains for M02b. |
-| NATIVE-RACE-01 | P1 | CLOSED (pending native CI) | `6f39ca2` — approvals are bound to the item revision the reader saw; a refinement, translation or language change between read and approve fails with `Stale` instead of writing unseen words; the journal also carries the exact content hash. |
+| NATIVE-RACE-01 | P1 | IMPLEMENTED-UNVERIFIED | `6f39ca2` — approvals are bound to the item revision the reader saw; a refinement, translation or language change between read and approve fails with `Stale` instead of writing unseen words; the journal also carries the exact content hash. |
 | NATIVE-RACE-02 | P1 | PARTIAL | claim-then-rename prevents overwrite and `make_move` re-checks the source identity at effect time; the handle-based close of the rename window needs platform primitives (D-012). |
-| NATIVE-UNDO-IDENTITY | P1 | CLOSED (pending native CI) | `e2b7383` — undo compares the file at the destination with the identity recorded in the move's journal entry; a replaced or edited file is `UndoConflict`, both files untouched. Old stores keep the guarded replay. |
-| PRISM-01 | P1 | CLOSED (pending native CI) | web `31e2560`: sum-to-one (±0.02) + 0.2 margin, malformed distributions go to review (0.99/0.99/0.99 repro in `lib.test.ts`); native `163ee34` mirrors it with a test. |
+| NATIVE-UNDO-IDENTITY | P1 | IMPLEMENTED-UNVERIFIED | `e2b7383` — undo compares the file at the destination with the identity recorded in the move's journal entry; a replaced or edited file is `UndoConflict`, both files untouched. Old stores keep the guarded replay. |
+| PRISM-01 | P1 | web CLOSED-VERIFIED; native IMPLEMENTED-UNVERIFIED | web `31e2560`: sum-to-one (±0.02) + 0.2 margin, malformed distributions go to review (0.99/0.99/0.99 repro in `lib.test.ts`); native `163ee34` mirrors it with a test. |
 | PRIV-01 | P1 | PARTIAL | provider error bodies no longer reach the log whole (`15200c2`); consent/retention documentation and the extract-retention decision remain owner work. |
 | REL-01 | P1 | PARTIAL | owner-dependent release work. M06b. |
 | TRUNC-01 | P1 | CLOSED (web) | `24d332c` - the ready event carries kept and total for the 24,000-character clip and the queue note says the rest was not used. |
 | XLAT-02 | P1 | OPEN | no numeric/entity alignment validation on translated drafts; needs the semantic study first (owner-scale). |
 | CLIENT-01 | P2 | CLOSED (web) | `bc25ca2` — `parseRunEvent` schema, actionable failure, caller AbortSignal; repro `steps.test.ts`. |
-| DATE-03 | P2 | OPEN (web) | M03b. |
 | GUARD-01 | P2 | CLOSED (web) | `19f0d76` — configured-origin compare (scheme+host+port), Host header untrusted; repro in `lib.test.ts`. |
 | GUARD-03 | P2 | CLOSED (web) | `ed5f193` — bounded stream readers for JSON and multipart bodies; repro `body.test.ts`. |
 | LIVE-03 | P2 | CLOSED (web) | `38b770a` - a WebGL2 probe precedes the shader; without it the same colour ramps render as a still CSS gradient. |
 | MODEL-01 | P2 | PARTIAL | web CLOSED `1b1f6d7` (shape enum); native validates action (`drafter.blood:220-222`) but still treats any non-"list" shape as prose — native shape check pending. |
-| MODEL-02 | P2 | CLOSED (pending native CI) | web `2fef9c9`; native `3d38a2c` (`require_finished` in `decode_reply`, streams unchanged, test added). |
+| MODEL-02 | P2 | web CLOSED-VERIFIED; native IMPLEMENTED-UNVERIFIED | web `2fef9c9`; native `3d38a2c` (`require_finished` in `decode_reply`, streams unchanged, test added). |
 | PDF-01 | P2 | CLOSED (web) | `4771839` — structural page count (stream-skipping scan, declared `/Count` wins), encrypted refused, uncountable PDFs bounded by size, image magic-byte sniff + 40 MP budget; repro `inspect.test.ts`. Native reads whole files offline (`source`). |
 | REL-02 | P2 | OPEN | M06b. |
 | REL-03 | P2 | PARTIAL | a web job now runs install/test/typecheck/build on every push and PR (`b9ca84c`); the Blood matrix stays macOS/Linux; Windows and LICENSE remain documented owner decisions. |
-| TTS-01 | P2 | CLOSED (pending native CI) | web `54a636b` (`soundWav`: chunk walk, declared sizes, playable fmt; 12-byte header repro); native `b860d59` mirrors with updated voice test. |
+| TTS-01 | P2 | web CLOSED-VERIFIED; native IMPLEMENTED-UNVERIFIED | web `54a636b` (`soundWav`: chunk walk, declared sizes, playable fmt; 12-byte header repro); native `b860d59` mirrors with updated voice test. |
 | TXT-01 | P2 | PARTIAL | canonical markers restored; M03c adds invariant tests. |
 | UX-01 | P2 | PARTIAL | upstream labels verified; workspace samples still lack explicit made-up-origin labels. |
 | UX-02 | P2 | VERIFY | not assessed in depth in this campaign; needs browser review. |

@@ -207,3 +207,41 @@ Append-only. One entry per decision, chronological. Author label is the contribu
 - **Alternatives:** stub implementations to inflate the ledger (rejected: fabricated closure).
 - **Rollback:** n/a.
 - **Affected paths:** docs.
+
+## D-015 — Compiler migration to Blood 0.0.28, verified natively on Windows (A1)
+- **When:** 2026-12-31 01:00 IST
+- **Context:** The pinned 0.0.20 ships no Windows compiler. Official releases carry a Windows
+  x86_64 archive from v0.0.25 on; v0.0.28 (2026-12-30) is the latest and cross-platform TLS via
+  `tls.awslc` (AWS-LC, TLS 1.3).
+- **Decision:** Migrate: official archive SHA-256-verified against the release's SHA256SUMS.txt;
+  clang 23.1.7 obtained by non-elevated administrative extract of the official MSI into a user
+  directory (no PATH/registry/admin changes); `blood check` 0 errors on the full source; VM-engine
+  tests 28/28; `tools/check-sandbox.sh` 10/10 on Windows. Migration changes: `Grant.source`,
+  `bsqlite` `.Random` capability, `tls`+`tls.awslc` deps, `let mut` removal, `ui.app.Size` rename,
+  explicit `?` on `FsWrite.has_file`, `reconcile` fails clause, capability needs on the CLI/UI and
+  test provides. `blood rewrite` itself is Linux/macOS-only, so the migration was applied by hand
+  against compiler errors and verified by check.
+- **Alternatives:** staying on 0.0.20 (no Windows path at all); pinning 0.0.25-0.0.27 (older,
+  still unaudited TLS, same migration surface, no gain).
+- **Risks:** 0.0.28 is pre-alpha; the app's own emit on Windows is blocked by the upstream asm-scan
+  limitation (D-016), so Windows runtime verification stays CI/owner work.
+- **Rollback:** revert the migration commit; package.lock pins 0.0.20 again.
+- **Affected paths:** `package.blood`, `package.lock`, 14 `src/*.blood` files, `tools/check-sandbox.sh`.
+
+## D-016 — Upstream Blood limitation: `__asm__` scan refuses Windows desktop C on MSVC (A1)
+- **When:** 2026-12-31 01:00 IST
+- **Context:** `blood build`/native `blood test` refuse every TU that reaches `ui.desktop`'s
+  `win/desktop_win.c` on Windows: "inline assembly keyword `__asm__` is not allowed on MSVC x86
+  targets". The file itself is asm-free; clang's own bundled `ia32intrin.h` (via `<windows.h>` ->
+  `<intrin.h>`) contains GCC-style `__asm__` for `hreset`/`pconfig`/`enclu`, and Blood's emission
+  scan rejects the preprocessed TU. Verified: the same clang compiles the TU directly (exit 0);
+  Linux uses `desktop_stub.c`, which is why upstream's own Linux CI is unaffected.
+- **Decision:** Document as an upstream blocker with the exact reproduction (compiler version,
+  file, preprocessed lines); do not work around it by switching to an unsupported MinGW target or
+  patching the content-addressed store. A1's native verification therefore rides `blood check`,
+  the VM engine, the sandbox script and the Ubuntu/macOS CI matrix. Report upstream as the
+  maintainer's action.
+- **Alternatives:** MinGW target (unsupported by Blood's documented Windows path); store patching
+  (breaks content addressing; unreviewable).
+- **Rollback:** n/a.
+- **Affected paths:** docs only.
