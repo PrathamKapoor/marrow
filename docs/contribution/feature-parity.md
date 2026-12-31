@@ -8,16 +8,16 @@ distribution path), `VM` (Blood's VM engine), `CI` (GitHub Actions), `mock`.
 | ID | Web | Windows native | Linux native | macOS native | Proof | Remaining gap |
 | --- | --- | --- | --- | --- | --- | --- |
 | F01 capture | ✅ limits, coverage data, consent gate | ✅ CLI capture; GUI capture | ✅ same | ✅ same | tracked + scratch | GUI capture unexercised on Windows (no packaged build) |
-| F02 extraction & source | ✅ source-review disclosure, coverage notes | ✖ no source view in CLI; GUI pending | ✖ | ✖ | tracked (web) | Native source-review UI (A3 §4) |
+| F02 extraction & source | ✅ source-review disclosure, coverage notes | ◐ evidence model in `src/evidence.blood` (segments, supported/unverified, amounts, identifiers); no CLI display | ✖ | ✖ | tracked (web) + VM | Evidence display in CLI or GUI (A3; GUI D-016-blocked) |
 | F03 fact verification | ✅ dates (calendar), per-sentence coverage, verbatim amounts, identifiers | ◐ date_order only | ◐ | ◐ | tracked (web) | Native verification parity; currency qualifiers, entities |
 | F04 draft/refine | ✅ | ✅ plan enum; revision CAS | ✅ | ✅ | scratch native runtime | |
 | F05 review/approval | ◐ approval locks item; no side-by-side | ✅ journal, idempotent approve, race-safe domain errors, stale prevention | ✅ | ✅ | scratch native runtime | Web side-by-side layout; journal states in GUI |
 | F06 translation/TTS/STT | ✅ | ◐ unverified runtime | ◐ | ◐ | — | Needs packaged build + controlled fixtures |
 | F07 file actions/Pulse | ✅-as-simulation (labeled) | ✅ review-default, no-delete, junction refused, identity undo | ✅ | ✅ | scratch native runtime | Pulse opt-in copy review; UNC/cloud paths |
-| F08 calendar | ✅ .ics (no reminders, clear dates only) | ✖ | ✖ | ✖ | tracked (web) | Native export (A3 §5) |
-| F09 checklist/data | ✅ md/csv/json (+ provenance in JSON) | ✖ | ✖ | ✖ | tracked (web) | Native export; CSV guard already in shared semantics |
-| F10 email | ◐ mailto + .eml; clipboard button pending | ✖ | ✖ | ✖ | tracked (web) | Clipboard button; native .eml |
-| F11 privacy | ✅ consent + revocation (fail closed), deletion, honest retention note | ✖ consent/deletion commands pending; env-only key | ◐ env-only | ◐ env-only | tracked (web) | `marrow forget`, consent gate in CLI, OS keychain (A3 §6) |
+| F08 calendar | ✅ .ics (no reminders, clear dates only) | ◐ `ics.blood` serializer + tests; no CLI command | ✖ | ✖ | tracked (web) | CLI export wiring |
+| F09 checklist/data | ✅ md/csv/json (+ provenance in JSON) | ◐ `md/csv/json.blood` + tests; no CLI command | ✖ | ✖ | tracked (web) | CLI export wiring |
+| F10 email | ◐ mailto + .eml; clipboard button pending | ◐ `eml.blood` RFC 5322 draft: base64 body, RFC 2047 subject, injection-proof; tests parse it back; no CLI command | ✖ | ✖ | tracked (web) + VM | Clipboard button; CLI export wiring |
+| F11 privacy | ✅ consent + revocation (fail closed), deletion, honest retention note | ◐ consent gate compile-enforced at the provider boundary + `marrow agree|revoke|forget all`; env-only key via the `Secrets` adapter | ◐ env-only | ◐ env-only | tracked (web) + VM/CI | GUI consent toggle (D-016-blocked); OS keychain |
 | F12 UX & a11y | ◐ WebGL fallback; deep QA pending | ? GUI unexercised on Windows | ? | ✅-ish | — | DPI, keyboard, high-contrast verification (§9) |
 | F13 reliability | ◐ budgets/guards; corpus ✖ | ◐ journal/recovery verified (scratch) | ✅ CI-pending | ✅ CI-pending | scratch + VM | kill -9 failpoints on packaged build |
 | F14 provenance | ✅ provenance.ts + JSON field | ✖ no `marrow version` yet | ✖ | ✖ | tracked (web) | Native version command; package manifest (§12) |
@@ -42,9 +42,12 @@ distribution path), `VM` (Blood's VM engine), `CI` (GitHub Actions), `mock`.
   A1; the published run 52820304783 covered the older tip: web green, native setup gap since fixed).
 - Native GUI, audio and TLS runtime evidence requires the packaged build, which is blocked (above).
 - VM-engine tests cover logic only (host-effect tests are refused by design); Linux/macOS CI runs
-  the full native suite via the desktop stub.
+  the full native suite via the desktop stub. After A3's native work the VM run at the tip is
+  170 picked / 44 executed / 44 passed / 126 refused — the executed set includes the pure
+  consent-record, budget-weighting, serializer and segment tests; the refused set is the whole
+  marrow host-effect batch, CI-bound.
 
 ## Owner decisions
 
 - LICENSE; upstream Blood report publication; vendoring vs upstream-fix wait; signing; shared rate
-  store; bilingual study.
+  store; bilingual study; OS-keychain layer for `Secrets` (D-021).

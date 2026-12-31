@@ -1,14 +1,17 @@
 # Marrow contribution — handoff
 
-Updated: 2026-12-31 23:59 IST · Landed: .eml serializer (57e2242/7e91b8d), consent gate + record +
-`marrow agree|revoke` (c8045c7/62ef8ea), provider request budget (4384deb). `blood check` 0 errors;
-VM 161 picked/41 executed/41 passed/120 refused (the pure consent-decode and budget-weighting tests
-execute on the VM engine; the MemFs/Shared-state ones are CI-bound like the whole marrow batch).
-Provider boundary now compile-enforces: every Live provider layer needs { Consent, Budget }; the
-one charge points are sarvam `json_post` (all text/JSON requests), docai `upload_request`/
-`plain_get`, saaras `send_recording`. Next: source-review evidence model (mirror web evidence.ts),
-credential-storage adapter (design-first, session-only), `marrow forget all`, then docs. draft PR
-follow this checkpoint.
+Updated: 2027-01-01 03:20 IST · A3 continuation landed at HEAD `4be8c63` + this docs commit, on
+`contrib/marrow-trust-and-actions`, nothing pushed. Landed in order: .eml serializer + tests
+(57e2242/7e91b8d), consent gate + record + `marrow agree|revoke` (c8045c7/62ef8ea), provider
+request budget (4384deb), source-review evidence model (6463efd), `Secrets` adapter (59bc742),
+`marrow forget all` (4be8c63). `blood check` 0 errors; VM at the tip: 170 picked / 44 executed /
+44 passed / 0 failed / 126 refused — executed includes the pure consent-decode, budget-weighting,
+eml and segment tests; the refused are the marrow host-effect batch, CI-bound. The provider
+boundary is now compile-enforced: every Live provider layer needs `{ Consent, Budget }`; charge
+points are sarvam `json_post`, docai `upload_request`/`plain_get`, saaras `send_recording`.
+Next work named: CLI export wiring (`marrow export <id> eml|ics|csv|json|md`) so the five landed
+serializers become reachable; then the owner decisions in `feature-parity.md`. draft PR follow
+this checkpoint.
 
 1. **Mission + current milestone.** Independent contributor campaign to strengthen Marrow's trust,
    evidence and approved-export story without changing its identity (Blood 0.0.20 native + Next.js

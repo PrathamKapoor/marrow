@@ -302,3 +302,67 @@ Append-only. One entry per decision, chronological. Author label is the contribu
   the blocked build.
 - **Rollback:** n/a.
 - **Affected paths:** `docs/contribution/feature-parity.md` (new), decisions.
+
+## D-020 — A3 native trust work: consent, budget, evidence, whole-store erasure (A3)
+- **When:** 2026-12-31 23:59 IST
+- **Context:** The A3 continuation items needed native counterparts to the web's consent gate,
+  request budget and source-review disclosure, plus the device-level erasure the per-item
+  `marrow forget` cannot give.
+- **Decision:**
+  (1) Consent is a typed capability (`src/consent.blood`): every provider request path is
+  compile-enforced to need `Consent`, and the shared builders check it (`json_post`, DocAI's
+  `run_parse_job`, Saaras's `run_transcription`), so a Live provider layer cannot be provided
+  without a consent implementation in scope and a new call site cannot forget the check. The
+  record is one JSON file in the data folder (`consent.json`), written by `marrow agree`, deleted
+  by `marrow revoke`; reading is fail-closed (missing, truncated, malformed or `granted:false` is
+  no consent), and the read is per request, so revocation bites the next request, not the next
+  session. The GUI toggle stays owner work while packaging is blocked (D-016); the CLI commands
+  carry the consent story until then.
+  (2) The request budget (`src/budget.blood`) mirrors the web budget's semantics at the same
+  boundary: one unit is about 1,000 characters of model/translate input, a document or recording
+  upload is the flat weight 5 (the web capture route's weight), a charged request is never
+  refunded, and a refused request is charged nothing and sends nothing. Counters live behind one
+  mutex so the window's five worker tasks draw on the same allowance. One CLI command gets the
+  web DEFAULT_LIMITS shape (24 calls / 4,000 units); a window session gets 240 calls / 12,000
+  units (the web daily 1,200 work points, charged per request here rather than per route).
+  (3) The source-review evidence model (`src/evidence.blood`) ports `web/src/lib/evidence.ts`:
+  paragraph segments from the extract, token-overlap support with the two-word threshold, honest
+  supported/unverified statuses, verbatim amount verification, identifier extraction, clear
+  dates only — the data model and its tests; no GUI display, which stays D-016-blocked.
+  (4) `marrow forget all` deletes the store file with its SQLite sidecars and the consent
+  record; drafts an approval already wrote stay on disk, because deleting a queue row is not a
+  file operation. This is the device-level erasure beside the existing per-item `forget`.
+- **Alternatives:** consent inside each orchestration function (rejected: a new call site could
+  forget it; the capability need is compiler-enforced); consent in the queue DB (rejected: a
+  device-level setting is not item data, and touching the approval-journal schema carries
+  migration risk the handoff warns about); per-route budget weights copied from web (rejected:
+  native requests are finer-grained than routes; the web unit semantics carried over instead).
+- **Risks:** the window has no consent UI, so a fresh install's first run refuses every provider
+  call until `marrow agree` runs in a terminal — disclosed in the handoff, not hidden. The
+  budget's allowance is per run, so a long pulse batch fails closed mid-batch with an honest
+  message; that is the intended fail-closed behaviour.
+- **Rollback:** revert the listed commits individually.
+- **Affected paths:** `src/consent.blood`, `src/budget.blood`, `src/evidence.blood` + tests,
+  `src/errors.blood`, `src/sarvam.blood`, `src/docai.blood`, `src/saaras.blood`,
+  `src/token_factory.blood`, `src/prism.blood`, `src/translate.blood`, `src/bulbul.blood`,
+  `src/main.blood`, `src/cli.blood`, `src/db.blood`, `src/ui_state.blood`, mocks and test files.
+
+## D-021 — Credential storage: adapter seam now, session-only fallback, keychain is owner work (A3)
+- **When:** 2026-12-31 23:59 IST
+- **Context:** The key sits in `SARVAM_API_KEY` and every command read the environment directly;
+  the parity matrix names OS-keychain storage as the remaining F11 gap.
+- **Decision:** a typed `Secrets` service (`src/secrets.blood`) is the only key source; `main`
+  reads through it. The session-only fallback (`EnvSecrets`) reads the environment fresh on each
+  ask and writes nothing anywhere — no persistence, no logging, no derivation; a blank value is
+  no key. The OS-keychain layer (macOS Keychain, Windows Credential Manager, libsecret) is
+  designed as an implementation of this same service and stays owner work like D-011's
+  transport, because it means platform dependencies and a signing/packaging story this campaign
+  cannot verify. The service is deliberately not `shareable`: keys are read on the main path,
+  never inside worker tasks, so the key cannot leak into task scope.
+- **Alternatives:** a memory cache holding the key for the process lifetime (rejected: no gain
+  over reading the environment, more copies of the secret); implementing one platform's keychain
+  now (rejected: unreviewable here, and D-016 blocks native runtime verification of it).
+- **Risks:** an env-only key is visible to anything that can read the process environment —
+  unchanged from before, now at least centralized and documented; the keychain layer is the fix.
+- **Rollback:** revert `59bc742`.
+- **Affected paths:** `src/secrets.blood` + tests, `src/main.blood`.
