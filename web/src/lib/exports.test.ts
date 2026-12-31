@@ -70,7 +70,7 @@ test("exports keep the draft's file name", () => {
 test("a spreadsheet cannot run a leading formula", () => {
   // In csvFor every cell opens with its date, so a leading formula is defense in depth; the
   // escaping itself is what a hostile action line would have to get past.
-  assert.equal(csvCell('=HYPERLINK("http://evil.test", "click")'), "'=HYPERLINK(\"http://evil.test\", \"click\")");
+  assert.equal(csvCell('=HYPERLINK("http://evil.test", "click")'), `"'=HYPERLINK(""http://evil.test"", ""click"")"`);
   // A formula that isn't leading is quoted as ordinary text; Excel only evaluates a leading one.
   const mid = csvFor("1. 3 May 2027: note about =HYPERLINK(\"http://evil.test\")");
   assert.ok(!mid.includes("'="), "no guard needed mid-cell");
