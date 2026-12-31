@@ -97,8 +97,9 @@ export function csvFor(body: string): string {
   return rows.length > 1 ? `${rows.join("\n")}\n` : "";
 }
 
-/** The whole draft as data: the dated actions and the document's own words, kept apart. */
-export function jsonFor(title: string, body: string): string {
+/** The whole draft as data: the dated actions, the document's own words, and how this build says
+    the draft came to be. The reader supplies the provenance facts; nothing is invented here. */
+export function jsonFor(title: string, body: string, provenance?: Record<string, unknown>): string {
   const actions: { date?: string; what: string }[] = [];
   const notes: string[] = [];
   for (const line of proseLines(body)) {
@@ -112,7 +113,9 @@ export function jsonFor(title: string, body: string): string {
       }
     } else if (line.kind === "body" && line.text) notes.push(line.text);
   }
-  return `${JSON.stringify({ title, actions, notes }, null, 2)}\n`;
+  const payload: Record<string, unknown> = { title, actions, notes };
+  if (provenance) payload.provenance = provenance;
+  return `${JSON.stringify(payload, null, 2)}\n`;
 }
 
 /** A mailto: link with the draft as plain text, cut on a word and short enough for a mail
