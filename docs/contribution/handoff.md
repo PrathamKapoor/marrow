@@ -1,15 +1,13 @@
 # Marrow contribution — handoff
 
-Updated: 2026-12-31 22:35 IST · Native serializers: ics + md + versioned JSON + **.eml** landed
-(`blood check` 0 errors; VM 153 picked/39 executed/39 passed/114 refused — all 8 eml tests execute
-on the VM engine and pass; the 114 refused are the pre-existing marrow-batch host-effect tests,
-CI-bound). HEAD at the last update: 7e91b8d (test) on 57e2242 (serializer). VERIFIED buffer
-pattern for `out: [u8]` (probed natively, probe returned correct base64): `let need =
-std.enc.base64_encoded_len(raw.len(), .Standard); let buf = std.bytes.Bytes.zeroed(need); let
-wrote = std.enc.base64_encode_into(raw, .Standard, mut buf.slice_mut(0, need)); buf.truncate(wrote)`,
-then `std.text.from_utf8_lossy(buf.view_of())` — note `mut` is written at the CALL SITE. Next:
-A3 native work — source-review state machine, consent gate at the provider boundary,
-retention/deletion, credential-storage adapter (design-first), request-budget interface. draft PR
+Updated: 2026-12-31 23:59 IST · Landed: .eml serializer (57e2242/7e91b8d), consent gate + record +
+`marrow agree|revoke` (c8045c7/62ef8ea), provider request budget (4384deb). `blood check` 0 errors;
+VM 161 picked/41 executed/41 passed/120 refused (the pure consent-decode and budget-weighting tests
+execute on the VM engine; the MemFs/Shared-state ones are CI-bound like the whole marrow batch).
+Provider boundary now compile-enforces: every Live provider layer needs { Consent, Budget }; the
+one charge points are sarvam `json_post` (all text/JSON requests), docai `upload_request`/
+`plain_get`, saaras `send_recording`. Next: source-review evidence model (mirror web evidence.ts),
+credential-storage adapter (design-first, session-only), `marrow forget all`, then docs. draft PR
 follow this checkpoint.
 
 1. **Mission + current milestone.** Independent contributor campaign to strengthen Marrow's trust,
