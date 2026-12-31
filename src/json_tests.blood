@@ -2,7 +2,6 @@ namespace marrow
 
 /// Contract checks for the versioned JSON export. The produced text is parsed back by the
 /// reader, so the checks assert the exact JSON shape an independent parser would see.
-
 test "actions carry their certain dates and escaping stays intact" {
     let made = json_for("Circular", "1. 15 January 2027: Pay \"rent\"\n2. 20 January 2027: Lift closed")
     assert made.starts_with("{\"schema\":1,\"title\":\"Circular\",\"actions\":[")
