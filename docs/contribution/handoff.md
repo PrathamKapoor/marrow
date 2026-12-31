@@ -1,6 +1,6 @@
 # Marrow contribution — handoff
 
-Updated: 2026-12-31 17:20 IST · A3 continuation: forget hardened per review (unresolved approvals refuse deletion, recovery records protected). A3 in progress at the review gate: feature-parity matrix reconciled (docs/contribution/feature-parity.md), release research confirms no newer Blood resolves D-016 (D-019), native \marrow forget\ deletion landed with regressions, the private upstream defect report is prepared (outside the tree), and CI gained pkg-fetch steps. Packaging remains blocked upstream; native source-review/exports/consent remain for continuation.
+Updated: 2026-12-31 20:55 IST · Native serializers: ics + md + versioned JSON landed (check 0 errors; VM 140 picked/31 executed/31 passed/109 refused — json tests compiler-verified, CI-bound like the whole marrow batch). Next: CSV + .eml serializers, then source-review state, consent, credentials, budget.
 draft PR follow this checkpoint.
 
 1. **Mission + current milestone.** Independent contributor campaign to strengthen Marrow's trust,
