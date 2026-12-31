@@ -289,3 +289,16 @@ Append-only. One entry per decision, chronological. Author label is the contribu
   actually ran, never model accuracy.
 - **Rollback:** revert the listed commits individually.
 - **Affected paths:** `web/src/lib/{evidence,provenance,exports}.ts` + tests, `web/src/components/{Pane,Workspace,useMarrow}`, `src/executor.blood` + tests, docs.
+## D-019 — A3 findings: no newer release resolves D-016; packaging stays blocked (A3)
+- **When:** 2026-12-31 15:15 IST
+- **Finding:** Blood v0.0.28 (2026-12-30) remains the latest release; nothing in its notes or the
+  0.0.25-0.0.27 history addresses the dependency-C source-trust scan on Windows. `ui.desktop`
+  offers `desktop_stub.c` for Linux only; there is no Windows stub or documented exemption. The
+  officially supported remedies (newer release, per-OS stub, provenance-preserving configuration)
+  do not exist, so reproducible Windows packaging stays blocked on an upstream fix.
+- **Decision:** the scratch-only vendored vehicle remains a verification tool, never a release
+  path; no registry-scan bypass is committed; the sanitized upstream defect report is prepared
+  privately for the maintainer to publish. Safe feature work continues where it does not require
+  the blocked build.
+- **Rollback:** n/a.
+- **Affected paths:** `docs/contribution/feature-parity.md` (new), decisions.
