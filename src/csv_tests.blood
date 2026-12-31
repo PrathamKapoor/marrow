@@ -1,0 +1,33 @@
+namespace marrow
+
+/// Contract checks for the CSV export: one row per dated obligation, formula guarding, and
+/// honest skipping of undated or guessed lines.
+test "each dated obligation is one row, with commas quoted" {
+    let made = csv_for("1. 15 January 2027: Pay maintenance\n2. 20 January 2027: Lift closed, both days\n3. No date here")
+    assert made.starts_with("date,what\r\n")
+    assert made.contains("2027-01-15,15 January 2027: Pay maintenance")
+    assert made.contains("2027-01-20,\"20 January 2027: Lift closed, both days\"")
+    assert !made.contains("No date here")
+    assert made.ends_with("\r\n")
+}
+
+test "quotes inside the action are doubled per RFC 4180" {
+    let made = csv_for("1. 3 May 2027: say \"hello\"")
+    assert made.contains("2027-05-03,\"3 May 2027: say \"\"hello\"\"\"")
+}
+
+test "a leading formula is apostrophe-guarded" {
+    assert csv_cell("=HYPERLINK(\"http://evil.test\")") == "'=HYPERLINK(\"http://evil.test\")"
+    let made = csv_for("1. 4 May 2027: note about +cmd later")
+    // A formula that isn't leading is quoted as ordinary text; no apostrophe guard applies.
+    assert !made.contains("'")
+}
+
+test "a guessed date is skipped rather than guessed into a table" {
+    assert csv_for("1. 01/02/2027: Ambiguous") == ""
+}
+
+test "Unicode content survives as UTF-8 text" {
+    let made = csv_for("1. 15 जानेवारी 2027: देखभाल शुल्क भरा")
+    assert made.contains("देखभाल शुल्क भरा")
+}

@@ -1,0 +1,45 @@
+namespace marrow
+
+/// CSV export of an approved draft: one row per dated action, `date,what`. Dates are certain
+/// ones only (native date_order semantics); escaping covers commas, quotes and newlines; a
+/// leading formula character is apostrophe-guarded so a spreadsheet cannot run the action.
+/// Escapes one CSV cell and guards a leading `=`, `+`, `-` or `@` with an apostrophe, so a
+/// spreadsheet cannot run a hostile action as a formula. In `csv_for` every cell opens with its
+/// date, so the guard is defense in depth.
+pub fn csv_cell(text: str) -> str {
+    let guarded = if text.starts_with("=") || text.starts_with("+") || text.starts_with("-") || text.starts_with("@") {
+        "'${text}"
+    } else {
+        text.clone()
+    }
+    if guarded.contains(",") || guarded.contains("\"") || guarded.contains("\n") {
+        "\"${guarded.replace("\"", "\"\"")}\""
+    } else {
+        guarded
+    }
+}
+
+/// The whole approved draft as CSV: a header row, then one row per dated action in reading
+/// order. Undated and guessed-date lines are skipped rather than guessed into a table.
+pub fn csv_for(body: str) -> str {
+    let rows: u64 = 0
+    let out: str = "date,what"
+    for line in body.split("\n") {
+        let clean = line.trim()
+        let skip = marker_len(clean)
+        if skip == 0 { continue }
+        let text = clean[skip..clean.len()].clone()
+        let key = date_key(text)
+        if key == 99_999_999 { continue }
+        let year = key / 10_000
+        let month = (key % 10_000) / 100
+        let day = key % 100
+        let date = "${year}-${two(month)}-${two(day)}"
+        let what = csv_cell(text)
+        let comma = if rows > 0 { "\r\n" } else { "" }
+        out = "${out}${comma}${date},${what}"
+        rows = rows + 1
+    }
+    if rows == 0 { return "" }
+    "${out}\r\n"
+}
