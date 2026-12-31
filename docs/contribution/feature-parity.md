@@ -14,9 +14,9 @@ distribution path), `VM` (Blood's VM engine), `CI` (GitHub Actions), `mock`.
 | F05 review/approval | ◐ approval locks item; no side-by-side | ✅ journal, idempotent approve, race-safe domain errors, stale prevention | ✅ | ✅ | scratch native runtime | Web side-by-side layout; journal states in GUI |
 | F06 translation/TTS/STT | ✅ | ◐ unverified runtime | ◐ | ◐ | — | Needs packaged build + controlled fixtures |
 | F07 file actions/Pulse | ✅-as-simulation (labeled) | ✅ review-default, no-delete, junction refused, identity undo | ✅ | ✅ | scratch native runtime | Pulse opt-in copy review; UNC/cloud paths |
-| F08 calendar | ✅ .ics (no reminders, clear dates only) | ◐ `ics.blood` serializer + tests; no CLI command | ✖ | ✖ | tracked (web) | CLI export wiring |
-| F09 checklist/data | ✅ md/csv/json (+ provenance in JSON) | ◐ `md/csv/json.blood` + tests; no CLI command | ✖ | ✖ | tracked (web) | CLI export wiring |
-| F10 email | ◐ mailto + .eml; clipboard button pending | ◐ `eml.blood` RFC 5322 draft: base64 body, RFC 2047 subject, injection-proof; tests parse it back; no CLI command | ✖ | ✖ | tracked (web) + VM | Clipboard button; CLI export wiring |
+| F08 calendar | ✅ .ics (no reminders, clear dates only) | ◐ `ics.blood` serializer + tests, reached by `marrow export <id> ics`; no GUI | ✖ | ✖ | tracked (web) + VM | GUI export (D-016-blocked) |
+| F09 checklist/data | ✅ md/csv/json (+ provenance in JSON) | ◐ `md/csv/json.blood` + tests, reached by `marrow export <id> md\|csv\|json`; no GUI | ✖ | ✖ | tracked (web) | GUI export (D-016-blocked) |
+| F10 email | ◐ mailto + .eml; clipboard button pending | ◐ `eml.blood` RFC 5322 draft: base64 body, RFC 2047 subject, injection-proof, reached by `marrow export <id> eml`; tests parse it back; no GUI | ✖ | ✖ | tracked (web) + VM | Clipboard button; GUI export (D-016-blocked) |
 | F11 privacy | ✅ consent + revocation (fail closed), deletion, honest retention note | ◐ consent gate compile-enforced at the provider boundary + `marrow agree|revoke|forget all`; env-only key via the `Secrets` adapter | ◐ env-only | ◐ env-only | tracked (web) + VM/CI | GUI consent toggle (D-016-blocked); OS keychain |
 | F12 UX & a11y | ◐ WebGL fallback; deep QA pending | ? GUI unexercised on Windows | ? | ✅-ish | — | DPI, keyboard, high-contrast verification (§9) |
 | F13 reliability | ◐ budgets/guards; corpus ✖ | ◐ journal/recovery verified (scratch) | ✅ CI-pending | ✅ CI-pending | scratch + VM | kill -9 failpoints on packaged build |
@@ -42,10 +42,11 @@ distribution path), `VM` (Blood's VM engine), `CI` (GitHub Actions), `mock`.
   A1; the published run 52820304783 covered the older tip: web green, native setup gap since fixed).
 - Native GUI, audio and TLS runtime evidence requires the packaged build, which is blocked (above).
 - VM-engine tests cover logic only (host-effect tests are refused by design); Linux/macOS CI runs
-  the full native suite via the desktop stub. After A3's native work the VM run at the tip is
-  170 picked / 44 executed / 44 passed / 126 refused — the executed set includes the pure
-  consent-record, budget-weighting, serializer and segment tests; the refused set is the whole
-  marrow host-effect batch, CI-bound.
+  the full native suite via the desktop stub. At the tip the VM run is 172 picked / 45 executed /
+  45 passed / 0 failed / 127 refused — the executed set includes the pure consent-record,
+  budget-weighting, export gate/selection (`export_words`), eml and segment tests; the refused set
+  is the whole marrow host-effect batch plus the export routing test that calls the date-reading
+  serializers, CI-bound.
 
 ## Owner decisions
 

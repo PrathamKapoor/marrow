@@ -366,3 +366,37 @@ Append-only. One entry per decision, chronological. Author label is the contribu
   unchanged from before, now at least centralized and documented; the keychain layer is the fix.
 - **Rollback:** revert `59bc742`.
 - **Affected paths:** `src/secrets.blood` + tests, `src/main.blood`.
+
+## D-022 — CLI export wiring: a local read gated on an approved draft (A3)
+- **When:** 2027-01-01 04:50 IST
+- **Context:** The five serializers (`eml`, `ics`, `csv`, `json`, `md`) were landed but unreachable
+  from the native CLI; only the web offered them. The handoff named `marrow export <id>
+  eml|ics|csv|json|md` as the next work.
+- **Decision:** one `marrow export <id> <format>` command reaches all five through a typed
+  `ExportFormat` enum, so a new serializer is added in one place and the parser, dispatcher and
+  switch stay in step. The pure core (`export_words`) gates on an approved `SaveDraft` and returns
+  the shown language's title and body — the same immutable snapshot `approve` writes (mirrors
+  `draft_text` and the web's `shown`) — so a pending, skipped or undone draft, or a file move, is
+  refused with `NotExportable` before any word is read. `export_text` only dispatches to the
+  serializer; `run_export` reads the item and prints the text to stdout. Export is a local read: it
+  holds no transport, writes no file, reaches no provider, and so needs no consent and charges no
+  budget. Output goes to stdout (the reader redirects or saves it), matching the `.eml` serializer's
+  "the result is text the reader saves" contract; an empty calendar/table prints an honest note
+  instead of empty output.
+- **Alternatives:** writing a file to `drafts/` like `approve` (rejected: export needs no `FsWrite`
+  and should not touch the drafts folder; stdout is the smaller, safer capability and is how a draft
+  for the reader's own mail program is meant to be delivered); gating on any non-pending item
+  (rejected: a `MoveFile` approval has no draft body, and only an approved draft is the immutable
+  snapshot the serializers are documented to serialize); reusing `NotPending` for the gate (rejected:
+  that variant is about the approve state machine, not about export eligibility, and would mislabel a
+  move as "not pending").
+- **Risks:** export of an approved draft whose journal intent is still open reads the approved words
+  before the `.md` is on disk — but the words are already bound to the approval by the journal's
+  content hash, so the snapshot is well-defined; reconciliation is not needed for a read. The
+  five-format routing test is VM-refused because it calls the date-reading serializers (`ics/csv/json`
+  reach `date_key`), exactly like the existing serializer tests; the gate and word-selection
+  (`export_words`) and the parser run on the VM (45 passed/0 failed).
+- **Rollback:** revert `f9a44b5`.
+- **Affected paths:** `src/cli.blood` (`ExportFormat`, `Command.Export`, `export_format`,
+  `export_words`, `export_text`, `format_name`, `run_export`, parse) + tests, `src/errors.blood`
+  (`NotExportable`), `src/ui_state.blood` (`error_line` arm), `src/main.blood` (dispatch).

@@ -1,17 +1,19 @@
 # Marrow contribution — handoff
 
-Updated: 2027-01-01 03:20 IST · A3 continuation landed at HEAD `4be8c63` + this docs commit, on
+Updated: 2027-01-01 04:50 IST · A3 continuation + CLI export wiring landed at HEAD `f9a44b5`, on
 `contrib/marrow-trust-and-actions`, nothing pushed. Landed in order: .eml serializer + tests
 (57e2242/7e91b8d), consent gate + record + `marrow agree|revoke` (c8045c7/62ef8ea), provider
 request budget (4384deb), source-review evidence model (6463efd), `Secrets` adapter (59bc742),
-`marrow forget all` (4be8c63). `blood check` 0 errors; VM at the tip: 170 picked / 44 executed /
-44 passed / 0 failed / 126 refused — executed includes the pure consent-decode, budget-weighting,
-eml and segment tests; the refused are the marrow host-effect batch, CI-bound. The provider
-boundary is now compile-enforced: every Live provider layer needs `{ Consent, Budget }`; charge
-points are sarvam `json_post`, docai `upload_request`/`plain_get`, saaras `send_recording`.
-Next work named: CLI export wiring (`marrow export <id> eml|ics|csv|json|md`) so the five landed
-serializers become reachable; then the owner decisions in `feature-parity.md`. draft PR follow
-this checkpoint.
+`marrow forget all` (4be8c63), `marrow export <id> eml|ics|csv|json|md` (f9a44b5). `blood check`
+0 errors; VM at the tip: 172 picked / 45 executed / 45 passed / 0 failed / 127 refused — executed
+includes the pure consent-decode, budget-weighting, export gate/selection (`export_words`), eml
+and segment tests; the refused are the marrow host-effect batch plus the export routing test that
+calls the date-reading serializers, CI-bound. The provider boundary is compile-enforced: every Live
+provider layer needs `{ Consent, Budget }`; charge points are sarvam `json_post`, docai
+`upload_request`/`plain_get`, saaras `send_recording`. The five serializers are now reachable from
+the CLI; export is a local read (no consent, no budget, nothing written or sent) gated on an
+approved SaveDraft. Next: the owner decisions in `feature-parity.md` (GUI export, OS keychain,
+signed release); draft PR follows this checkpoint.
 
 1. **Mission + current milestone.** Independent contributor campaign to strengthen Marrow's trust,
    evidence and approved-export story without changing its identity (Blood 0.0.20 native + Next.js
@@ -24,10 +26,11 @@ this checkpoint.
    `407366964aad54075a6d1f10c5108ca81fb1c640`). Branch `contrib/marrow-trust-and-actions`, 30
    commits ahead of upstream/main. `gh` CLI not installed; the PR step uses git + GCM, and the PR
    itself is opened through the API with the stored credential or via the compare URL.
-3. **Git status / commits.** Clean tree, 29 focused commits + this docs checkpoint, one per
-   concern, in campaign order (see `git log --oneline upstream/main..HEAD`). Two local commits were
-   reset before they were ever pushed after a parallel-git mishap (D-009); no published history was
-   rewritten.
+3. **Git status / commits.** Clean tree, 76 focused commits ahead of `upstream/main`, one per
+   concern, in campaign order (see `git log --oneline upstream/main..HEAD`); 45 of those are local
+   only, ahead of `origin/contrib/marrow-trust-and-actions` (the fork holds an older tip). Two local
+   commits were reset before they were ever pushed after a parallel-git mishap (D-009); no published
+   history was rewritten.
 4. **Tasks.** Done: M00; M01; M02a; M02c step 1; M03 dates + coverage; M04 LIVE-03; M05 exports;
    M06 web CI + redaction. Pending/owner: TLS-01 step 2 (platform transport), path-sandbox handle
    primitives (D-012), LANG-01 detection model, XLAT-02/LIVE-02 semantic validation + bilingual
@@ -64,7 +67,8 @@ this checkpoint.
     and `revision` defaults to 0). (4) Wire a shared rate store or keep `MARROW_SHARED_LIMIT`
     unset with the disclosed best-effort behaviour. (5) Then consider LANG-01/XLAT-02 with a real
     bilingual study.
-12. **PR readiness/auth.** The branch is pushed to the contributor's fork and a **draft** pull
-    request is opened against upstream `main`, describing scope, verification and remaining
-    blockers (master §12–13). Never pushed to upstream; never merged. Git identity:
-    PrathamKapoor <prathamkapoor027@gmail.com>.
+12. **PR readiness/auth.** Nothing is pushed and no pull request is opened: the 45 local commits
+    sit on `contrib/marrow-trust-and-actions` ahead of the contributor's fork, unpublished by design
+    until the operator consents (master §12–13). Git identity: PrathamKapoor
+    <prathamkapoor027@gmail.com>; `origin` = fork, `upstream` = rushilshahapurkar-sys/marrow.
+    Never pushed to upstream; never merged.
