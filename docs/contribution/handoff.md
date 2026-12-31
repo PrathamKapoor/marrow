@@ -1,6 +1,6 @@
 # Marrow contribution — handoff
 
-Updated: 2026-12-31 16:30 IST · A3 in progress at the review gate: feature-parity matrix reconciled (docs/contribution/feature-parity.md), release research confirms no newer Blood resolves D-016 (D-019), native \marrow forget\ deletion landed with regressions, the private upstream defect report is prepared (outside the tree), and CI gained pkg-fetch steps. Packaging remains blocked upstream; native source-review/exports/consent remain for continuation.
+Updated: 2026-12-31 17:20 IST · A3 continuation: forget hardened per review (unresolved approvals refuse deletion, recovery records protected). A3 in progress at the review gate: feature-parity matrix reconciled (docs/contribution/feature-parity.md), release research confirms no newer Blood resolves D-016 (D-019), native \marrow forget\ deletion landed with regressions, the private upstream defect report is prepared (outside the tree), and CI gained pkg-fetch steps. Packaging remains blocked upstream; native source-review/exports/consent remain for continuation.
 draft PR follow this checkpoint.
 
 1. **Mission + current milestone.** Independent contributor campaign to strengthen Marrow's trust,
