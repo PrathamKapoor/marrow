@@ -1,6 +1,6 @@
 # Marrow contribution — handoff
 
-Updated: 2026-12-31 20:55 IST · Native serializers: ics + md + versioned JSON landed (check 0 errors; VM 140 picked/31 executed/31 passed/109 refused — json tests compiler-verified, CI-bound like the whole marrow batch). Next: CSV + .eml serializers, then source-review state, consent, credentials, budget.
+Updated: 2026-12-31 20:55 IST · Native serializers: ics + md + versioned JSON landed (check 0 errors; VM 140 picked/31 executed/31 passed/109 refused — json tests compiler-verified, CI-bound like the whole marrow batch). Next: CSV landed. .eml serializer STARTED but incomplete: the base64 encoding step needs the exact Blood std.enc API (verify std.enc.base64/64 helpers via blood show std.enc before rewriting src/eml.blood — the draft was removed rather than committed broken). Then source-review state, consent, credentials, budget. CSV + JSON + ics + md all compiler-verified.
 draft PR follow this checkpoint.
 
 1. **Mission + current milestone.** Independent contributor campaign to strengthen Marrow's trust,
