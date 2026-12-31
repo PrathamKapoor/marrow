@@ -1,7 +1,12 @@
 /// Command-line parsing, kept apart from `main` so it can be tested without a host.
 namespace marrow
 
-pub const USAGE: str = "usage: marrow [ui] | capture [--file <path>] \"<prompt>\" | speak <id> [--lang <code>] | pulse --dir <path> | list | approve <id> | skip <id> | undo <id> | forget <id> | forget all | agree | revoke"
+pub const USAGE: str = "usage: marrow [ui] | capture [--file <path>] \"<prompt>\" | speak <id> [--lang <code>] | pulse --dir <path> | list | approve <id> | skip <id> | undo <id> | forget <id> | forget all | agree | revoke | export <id> eml|ics|csv|json|md"
+
+/// The five formats an approved draft can be serialized as. Closed so a new serializer is added
+/// here once, and the parser, the dispatcher and the serializer switch all stay in step.
+@derive(Copy, std.Eq, std.Show)
+pub enum ExportFormat { Eml, Ics, Csv, Json, Md }
 
 @derive(std.Eq, std.Show)
 pub enum Command {
@@ -24,6 +29,10 @@ pub enum Command {
     Pulse { dir: str },
     /// `None` speaks the language the draft is shown in.
     Speak { id: i64, lang: Option<str> },
+    /// Prints an approved draft as one of the five formats. Nothing is written or sent: the text
+    /// goes to stdout for the reader to save, the same way the `.eml` serializer's result is a
+    /// draft for their own mail program.
+    Export { id: i64, format: ExportFormat },
 }
 
 /// `None` means the arguments don't form a command, so the caller prints `USAGE`.
@@ -39,6 +48,11 @@ pub fn parse_command(args: [str]) -> Option<Command> {
     if args.len() == 3 && args[0] == "pulse" && args[1] == "--dir" && !args[2].is_empty() { return .Some(Command.Pulse { dir: args[2].clone() }) }
     if args.len() == 4 && args[0] == "speak" && args[2] == "--lang" && is_language(args[3]) {
         return parse_id(args[1]).map { move id => Command.Speak { id, lang: .Some(args[3].clone()) } }
+    }
+    if args.len() == 3 && args[0] == "export" {
+        let .Some(id) = parse_id(args[1]) else { return .None }
+        let .Some(format) = export_format(args[2]) else { return .None }
+        return .Some(Command.Export { id, format })
     }
     if args.len() != 2 { return .None }
     match args[0] {
@@ -60,6 +74,18 @@ priv fn capture_command(text: str, move file: Option<str>) -> Option<Command> {
 priv fn parse_id(text: str) -> Option<i64> {
     let id = std.num.parse_i64(text) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
     if id > 0 { .Some(id) } else { .None }
+}
+
+/// The export format named on the command line, or `None` when it isn't one of the five.
+priv fn export_format(text: str) -> Option<ExportFormat> {
+    match text {
+        "eml" => .Some(ExportFormat.Eml)
+        "ics" => .Some(ExportFormat.Ics)
+        "csv" => .Some(ExportFormat.Csv)
+        "json" => .Some(ExportFormat.Json)
+        "md" => .Some(ExportFormat.Md)
+        _ => .None
+    }
 }
 
 // --- Modes. Each returns the exit status. ---
@@ -237,6 +263,64 @@ pub fn run_forget_all(data_dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
             std.sys.Fs.remove(path) catch { e => fail io_error(path, e) }
         }
         say("Forgot everything: the queue, its journal and the consent record are gone. A draft an earlier approval wrote stays where it is.\n")?
+        0
+    } catch { e => report(std.text.show(e)) }
+}
+
+/// The shown title and body an approved draft exports, or why it can't be. Only an approved
+/// `SaveDraft` can be exported: the words are the immutable snapshot the approval bound to, so a
+/// pending, skipped or undone draft, or a file move, has nothing to export. The shown language's
+/// title and body are returned — the same content `approve` writes — so what is exported is
+/// exactly what was approved. Pure: no serializer, no date reading, no host effect.
+pub fn export_words(item: Item) -> (str, str) fails { AppError } {
+    if !(item.action is .SaveDraft) || !(item.status is .Approved) {
+        fail AppError.NotExportable { id: item.id, detail: "only an approved draft can be exported" }
+    }
+    match item.translation {
+        .Some(t) => (t.title.clone(), t.body.clone())
+        .None => (item.draft_title.clone(), item.draft_body.clone())
+    }
+}
+
+/// The approved draft as the chosen format's text. `export_words` gates and picks the shown words;
+/// this only dispatches to the serializer, so the routing is one line per format. Mirrors
+/// web/src/lib/exports.ts.
+pub fn export_text(item: Item, format: ExportFormat, now_unix: u64) -> str fails { AppError } {
+    let (title, body) = export_words(item)?
+    match format {
+        .Eml => eml_for(title, body, now_unix)
+        .Ics => ics_for(title, body, now_unix)
+        .Csv => csv_for(body)
+        .Json => json_for(title, body)
+        .Md => md_for(title, body)
+    }
+}
+
+/// The format as it is named on the command line, for messages.
+priv fn format_name(format: ExportFormat) -> str {
+    match format {
+        .Eml => "eml"
+        .Ics => "ics"
+        .Csv => "csv"
+        .Json => "json"
+        .Md => "md"
+    }
+}
+
+/// Prints an approved draft as the chosen format's text. Only an approved `SaveDraft` can be
+/// exported; a calendar or table with no dated actions prints an honest note instead of empty
+/// output. Nothing is written or sent, and no provider is reached: export is a local read, so it
+/// needs no consent and charges no budget.
+pub fn run_export(id: i64, format: ExportFormat) -> u8 needs { Db, std.sys.Stdio, std.sys.Clock } {
+    try {
+        let item = Db.get_item(id)?
+        let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
+        let text = export_text(item, format, now)?
+        if text.is_empty() {
+            say("#$id has no dated actions to export as ${format_name(format)}.\n")?
+        } else {
+            say(text)?
+        }
         0
     } catch { e => report(std.text.show(e)) }
 }

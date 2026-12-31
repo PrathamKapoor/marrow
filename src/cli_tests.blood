@@ -1,5 +1,14 @@
 namespace marrow
 
+/// An item built straight from its fields, for testing the export's pure core without a store.
+priv fn draft_item(id: i64, title: str, body: str, status: Status, action: Action) -> Item {
+    Item {
+        id, source: .Capture, raw_input: "x", doc_extract: .None, source_path: .None,
+        draft_title: title.clone(), draft_body: body.clone(), action: action.clone(),
+        prism_route: .Review, prism_confidence: .None, status, created_at: 0,
+    }
+}
+
 test "parse_command accepts each mode" {
     assert parse_command([]) == .Some(Command.Ui) && parse_command(["ui"]) == .Some(Command.Ui)
     assert parse_command(["capture", "  reply to the landlord "]) == .Some(Command.Capture { prompt: "reply to the landlord", file: .None })
@@ -14,6 +23,11 @@ test "parse_command accepts each mode" {
     assert parse_command(["agree"]) == .Some(Command.Agree)
     assert parse_command(["revoke"]) == .Some(Command.Revoke)
     assert parse_command(["forget", "all"]) == .Some(Command.ForgetAll)
+    assert parse_command(["export", "7", "eml"]) == .Some(Command.Export { id: 7, format: ExportFormat.Eml })
+    assert parse_command(["export", "7", "ics"]) == .Some(Command.Export { id: 7, format: ExportFormat.Ics })
+    assert parse_command(["export", "7", "csv"]) == .Some(Command.Export { id: 7, format: ExportFormat.Csv })
+    assert parse_command(["export", "7", "json"]) == .Some(Command.Export { id: 7, format: ExportFormat.Json })
+    assert parse_command(["export", "7", "md"]) == .Some(Command.Export { id: 7, format: ExportFormat.Md })
 }
 
 test "parse_command refuses malformed input" {
@@ -33,6 +47,9 @@ test "parse_command refuses malformed input" {
     // Odia is `od-IN` at Sarvam, and a wrong code is refused before anything is sent.
     assert parse_command(["speak", "7", "--lang", "or-IN"]) is .None && parse_command(["speak", "7", "--lang"]) is .None
     assert parse_command(["pulse"]) is .None && parse_command(["pulse", "~/Downloads"]) is .None && parse_command(["pulse", "--dir", ""]) is .None
+    assert parse_command(["export", "7", "xml"]) is .None
+    assert parse_command(["export", "0", "eml"]) is .None && parse_command(["export", "x", "eml"]) is .None
+    assert parse_command(["export"]) is .None && parse_command(["export", "7"]) is .None && parse_command(["export", "7", "eml", "x"]) is .None
 }
 
 test "forget all removes the store, its sidecars and the consent record" {
@@ -80,4 +97,36 @@ test "run_capture returns 1 when its worker fails before or during the stream" {
             assert problems.contains("Missing") && problems.contains("/Users/me/gone.pdf")
         }
     }
+}
+
+test "export_words gives the shown words, and refuses what isn't an approved draft" {
+    // An approved draft without a translation exports its own words.
+    let (title, body) = export_words(draft_item(2, "Circular", "1. 3 May 2027: Pay", .Approved, .SaveDraft))?
+    assert title == "Circular" && body == "1. 3 May 2027: Pay"
+    // An approved draft shown in a translation exports the translation's words, not the draft's.
+    let translated = Item {
+        id: 2, source: .Capture, raw_input: "x", doc_extract: .None, source_path: .None,
+        draft_title: "Circular", draft_body: "1. 3 May 2027: Pay",
+        action: .SaveDraft, prism_route: .Review, prism_confidence: .None, status: .Approved, created_at: 0,
+        translation: .Some(Translation { lang: "hi-IN", title: "परिपत्रक", body: "1. 3 मई 2027: भुगतान" }),
+    }
+    let (t, b) = export_words(translated)?
+    assert t == "परिपत्रक" && b == "1. 3 मई 2027: भुगतान"
+    // A pending draft and an approved file move are both refused before any word is read.
+    let pending = draft_item(2, "T", "1. 3 May 2027: x", .Pending, .SaveDraft)
+    let refused_pending: Result<(str, str), AppError> = try export_words(pending)
+    assert refused_pending.err() == .Some(AppError.NotExportable { id: 2, detail: "only an approved draft can be exported" })
+    let moved = draft_item(3, "T", "", .Approved, .MoveFile { src: "/a", dst: "/b" })
+    let refused_move: Result<(str, str), AppError> = try export_words(moved)
+    assert refused_move.err() == .Some(AppError.NotExportable { id: 3, detail: "only an approved draft can be exported" })
+}
+
+test "export_text routes each format to its serializer with the shown words" {
+    let title = "Circular"
+    let body = "1. 3 May 2027: Pay maintenance"
+    assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Eml, 0)? == eml_for("Circular", "1. 3 May 2027: Pay maintenance", 0)
+    assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Ics, 0)? == ics_for("Circular", "1. 3 May 2027: Pay maintenance", 0)
+    assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Csv, 0)? == csv_for("1. 3 May 2027: Pay maintenance")
+    assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Json, 0)? == json_for("Circular", "1. 3 May 2027: Pay maintenance")
+    assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Md, 0)? == md_for("Circular", "1. 3 May 2027: Pay maintenance")
 }

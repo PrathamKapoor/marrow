@@ -54,4 +54,6 @@ pub enum AppError {
     Io { path: str, detail: str },
     /// Printing to the terminal failed.
     Output { detail: str },
+    /// Only an approved draft can be exported; this item isn't one. Nothing is read off the device.
+    NotExportable { id: i64, detail: str },
 }

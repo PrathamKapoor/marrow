@@ -661,5 +661,6 @@ pub fn error_line(e: AppError) -> str {
         .Refused { path } => "Marrow may not touch $path."
         .Io { path, detail } => "Couldn't use $path: ${clipped(detail, MAX_DETAIL)}"
         .Output { detail } => clipped(detail, MAX_DETAIL)
+        .NotExportable { id, detail } => "Item $id can't be exported: ${clipped(detail, MAX_DETAIL)}"
     }
 }

@@ -84,6 +84,7 @@ pub fn main() -> u8 {
                 .Agree => run_agree(data_dir)
                 .Revoke => run_revoke(data_dir)
                 .ForgetAll => run_forget_all(data_dir)
+                .Export { id, format } => run_export(id, format)
                 }
             }
         }
