@@ -1,0 +1,46 @@
+namespace marrow
+
+/// Contract checks for the consent gate: nothing is agreed until it is recorded, a malformed or
+/// forged-looking record is "no", and revoking stops the next request, not the next session.
+test "with no record, nothing may be sent" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { ConsentLive("/data/consent.json") } {
+            let got: Result<(), AppError> = try require_consent()
+            assert got.err() is .Some(AppError.NoConsent { .. })
+        }
+    }
+}
+
+test "agreeing records consent, and revoking takes it back at once" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { ConsentLive("/data/consent.json") } {
+            let refused: Result<(), AppError> = try require_consent()
+            assert refused.err() is .Some(AppError.NoConsent { .. })
+            agree_to("/data")?
+            let got: Result<(), AppError> = try require_consent()
+            assert got.is_ok()
+            revoke_consent("/data")?
+            let refused: Result<(), AppError> = try require_consent()
+            assert refused.err() is .Some(AppError.NoConsent { .. })
+            // Revoking again with nothing recorded stays fine.
+            assert revoke_consent("/data")?.contains("No consent was on record")
+        }
+    }
+}
+
+test "a record that isn't a whole consent record is no consent" {
+    assert !consent_of("{\"granted\":true")
+    assert !consent_of("{\"granted\":false,\"at\":1}\n")
+    assert !consent_of("")
+    assert !consent_of("yes")
+    assert consent_of("{\"granted\":true,\"at\":1}")
+}
+
+test "the record names the moment the agreement was made" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        agree_to("/data")?
+        let text = std.bytes.Bytes.into_str(std.sys.Fs.read_regular_bounded("/data/consent.json", 4_096) catch { _ => fail AppError.Io { path: "/data/consent.json", detail: "unread" } })?
+        assert text.starts_with("{\"granted\":true,\"at\":")
+        assert text.ends_with("}\n")
+    }
+}

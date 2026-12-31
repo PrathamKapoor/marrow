@@ -35,6 +35,8 @@ pub enum AppError {
     Stuck { id: i64, detail: str },
     /// The item didn't pass the gate for running without an approval.
     NotAutomatic { id: i64 },
+    /// A provider request was refused because no consent is on record; nothing was sent.
+    NoConsent { detail: str },
     /// Only a file move that went through can be undone.
     NotUndoable { id: i64 },
     /// The file at the destination is no longer the one Marrow moved there, so undoing would move
