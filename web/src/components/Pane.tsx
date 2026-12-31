@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { csvFor, exportName, icsFor, jsonFor, mailtoFor } from "@/lib/exports";
+import { evidenceFor, sourceSegments } from "@/lib/evidence";
 import { LANGUAGES, languageName, MAX_PROMPT, proseLines } from "@/lib/text";
 import { DownloadIcon, PlayIcon, StopIcon } from "./icons";
 import { save, saveDraft } from "./Rail";
@@ -22,7 +23,10 @@ export function Pane({ item, marrow }: { item: Item; marrow: Marrow }) {
 
       <div tabIndex={0} role="region" aria-label={artifact ? "Draft" : "Progress"} className="min-h-0 flex-1 overflow-y-auto px-8 py-6 outline-offset-[-2px] max-sm:px-4">
         {artifact ? (
-          <Document artifact={artifact} dim={marrow.changing} />
+          <>
+            <Document artifact={artifact} dim={marrow.changing} />
+            {item.kind === "draft" && <SourceReview item={item} artifact={artifact} />}
+          </>
         ) : (
           <div className="max-w-[640px]" aria-live="polite">
             {steps.length > 0 && <ol aria-label="Sarvam calls">{steps.map((s) => <StepLine key={s.id} step={s} />)}</ol>}
@@ -82,6 +86,41 @@ function Document({ artifact, dim }: { artifact: Artifact; dim: boolean }) {
         line.kind === "heading" ? <h4 key={i} className="pt-2 font-medium">{line.text}</h4>
         : line.kind === "item" ? <p key={i} className="flex gap-2"><span className="w-6 shrink-0 tabular-nums text-muted">{line.marker}</span><span className="min-w-0 break-words">{line.text}</span></p>
         : <p key={i} className="break-words">{line.text}</p>)}
+    </div>
+  );
+}
+
+/** What the source document holds for this draft, stated honestly: every action is matched
+    against the extracted paragraphs, unsupported actions are called out in amber, and the full
+    extract stays readable. Nothing invents page numbers or confidence scores. */
+function SourceReview({ item, artifact }: { item: Item; artifact: Artifact }) {
+  const [open, setOpen] = useState(false);
+  const original = artifact.versions[artifact.first]!;
+  const made = evidenceFor(original.body, item.extract);
+  const segments = sourceSegments(item.extract);
+  const unverified = made.filter((m) => m.status === "unverified").length;
+  return (
+    <div className="px-8 pb-4 max-sm:px-4">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="t-press text-small text-muted underline underline-offset-2 hover:text-bone">
+        {open ? "Hide the source" : `Check against the source${unverified ? ` (${unverified} not found)` : ""}`}
+      </button>
+      {open && (
+        <div className="mt-3 max-h-72 space-y-3 overflow-y-auto rounded-control border border-control bg-canvas p-4 text-small">
+          {made.map((m, i) => (
+            <div key={i} className="space-y-1">
+              <p className="break-words">{m.what}</p>
+              {m.status === "supported" ? (
+                m.segments.slice(0, 1).map((s) => <p key={s.index} className="break-words text-muted">Source, paragraph {s.index + 1}: {s.text}</p>)
+              ) : (
+                <p className="break-words text-amber">Not found in the source - check this before relying on it.</p>
+              )}
+            </div>
+          ))}
+          <p className="pt-1 text-muted">The full extract, as the reader got it:</p>
+          {segments.map((s) => <p key={s.index} className="break-words text-muted">{s.text}</p>)}
+          {item.note && <p className="border-t border-control pt-2 text-muted">{item.note}</p>}
+        </div>
+      )}
     </div>
   );
 }
