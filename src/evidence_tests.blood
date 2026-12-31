@@ -1,0 +1,73 @@
+namespace marrow
+
+/// Contract checks for the source-review evidence model: the extract becomes paragraph segments
+/// in reading order, sourced actions are supported and invented ones stay visibly unverified,
+/// written amounts verify verbatim, and an ambiguous date never claims support through a guess.
+priv const EV_EXTRACT: str = """
+SUNRISE APARTMENTS RESIDENTS' WELFARE SOCIETY
+
+1. Annual maintenance charges of Rs. 6,200 per flat are due on 15 January 2027. A late fee of Rs. 100 applies after the due date.
+
+2. The lift overhaul contractor will work from 20 January 2027 to 22 January 2027.
+
+Submit Form B to the office by 31 January 2027.
+"""
+
+test "the extract becomes paragraph segments in reading order, without invented pages" {
+    let made = source_segments(EV_EXTRACT)
+    assert made.len() == 4
+    assert made[0].index == 0 && made[3].index == 3
+    assert made[1].text.contains("Rs. 6,200")
+}
+
+test "sourced actions are supported with their segments; invented ones stay unverified" {
+    let draft = "1. 15 January 2027: Pay maintenance of Rs. 6,200\n2. 20 January 2027 to 22 January 2027: Lift will not run\n3. 31 January 2027: Submit Form B\n4. 5 March 2027: Repaint the whole building"
+    let made = evidence_for(draft, EV_EXTRACT)
+    assert made.len() == 4
+    assert made[0].supported
+    assert made[0].dates == [20270115]
+    assert made[0].amounts == ["Rs. 6,200"]
+    assert made[0].amounts_verified == [true]
+    let found = made[0].segments.any { s => s.text.contains("Rs. 6,200") }
+    assert found
+    assert made[1].supported
+    assert made[2].supported
+    // No page, paragraph or passage of the repainting line exists in the source.
+    assert !made[3].supported
+    assert made[3].segments.is_empty()
+    assert made[3].dates == [20270305]
+}
+
+test "an invented amount is named as unverified even when the action is supported" {
+    let made = evidence_for("1. 15 January 2027: Pay maintenance of Rs. 9,999", EV_EXTRACT)
+    assert made[0].supported
+    assert made[0].amounts == ["Rs. 9,999"]
+    assert made[0].amounts_verified == [false]
+}
+
+test "form and reference identifiers are carried for the reader" {
+    let made = evidence_for("1. 31 January 2027: Submit Form B, A/c 4471", EV_EXTRACT)
+    let form = made[0].identifiers.any { i => i.starts_with("Form B") }
+    let account = made[0].identifiers.any { i => i.contains("4471") }
+    assert form && account
+}
+
+test "a Marathi action is supported by its Marathi source words" {
+    let src = "देखभाल शुल्क ६,२०० रुपये १५ जानेवारी २०२७ रोजी आत असावे."
+    let made = evidence_for("1. 15 जानेवारी 2027: देखभाल शुल्क भरा", src)
+    assert made[0].supported
+}
+
+test "an ambiguous date never claims support through a guess" {
+    let made = evidence_for("1. 01/02/2027: Something vague", "Nothing here mentions it.")
+    assert made.len() == 1
+    assert !made[0].supported
+}
+
+test "tags and table rows break and clean the segments the way the reader sees them" {
+    let extract = "<tr><td>Water</td><td>Rs. 900</td></tr>\n<tr><td>Lift</td></tr>\nAfter that, plain text."
+    let made = source_segments(extract)
+    assert made.len() == 3
+    assert made[0].text.contains("Water") && made[0].text.contains("Rs. 900")
+    assert made[2].text == "After that, plain text."
+}
