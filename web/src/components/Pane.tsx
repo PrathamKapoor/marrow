@@ -179,6 +179,11 @@ function Outcome({ item, marrow }: { item: Item; marrow: Marrow }) {
   const did = status === "Approved" || status === "Sorted";
   return (
     <div data-tour="decide" className={`${footer} t-page`}>
+      {did && (
+        <button type="button" onClick={() => marrow.forget(item.id)} className="t-press flex h-10 shrink-0 items-center rounded-control border border-control px-4 text-small text-muted hover:text-bone">
+          Delete
+        </button>
+      )}
       <p className="min-w-0 flex-1 text-small text-muted"><span className="mr-2 font-medium text-bone">{status}</span>{text} {did && <span className="break-all font-mono">{target}</span>}</p>
       {status === "Approved" && kind === "draft" && <button type="button" onClick={() => saveDraft(item)} className={action}><DownloadIcon />Download .md</button>}
       {status === "Approved" && kind === "draft" && <Exports item={item} />}
