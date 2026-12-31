@@ -392,7 +392,12 @@ priv fn skip_item_at(path: str, id: i64) needs { std.sys.Fs, std.sys.Clock } fai
 
 /// Deletes one item and everything the store keeps about it, in one transaction so an interrupted
 /// forget cannot leave half the records behind. Approved, pending, skipped and undone rows all go.
+/// An item whose approval is still unresolved refuses: its journal intent is the only record that
+/// can reconcile the external effect, and destroying it could orphan a half-written change.
 priv fn forget_item_at(path: str, id: i64) needs { std.sys.Fs, std.sys.Clock } fails { AppError } {
+    if journal_open_at(path, id)? is .Some(_) {
+        fail AppError.Stuck { id, detail: "an approval is unfinished; run marrow list to resolve it before forgetting" }
+    }
     let gone = try {
         let db = open_db(path)?
         defer bsqlite.Database.close(move db)
