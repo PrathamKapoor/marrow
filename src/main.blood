@@ -15,13 +15,17 @@ pub fn main() -> u8 {
         }
         let app_data = std.sys.Env.var(data_variable(os)) ?? ""
         let data_dir = slashed(os, std.sys.Env.var("MARROW_HOME") ?? default_data_dir(os, home, app_data))
-        provide { DbLive(std.path.join(data_dir, "marrow.db")) } {
+        provide { EnvSecrets("SARVAM_API_KEY") } {
+            provide { DbLive(std.path.join(data_dir, DB_FILE)) } {
             let consent = std.path.join(data_dir, CONSENT_FILE)
             match command {
                 .Ui => {
-                    let key = std.sys.Env.var("SARVAM_API_KEY") ?? ""
+                    let .Some(key) = Secrets.sarvam_key() else {
+                        std.sys.Stdio.eprintln("SARVAM_API_KEY is not set")
+                        return 2
+                    }
                     let pulse_dir = std.sys.Env.var("MARROW_PULSE_DIR") ?? "~/Downloads"
-                    let settings = Settings { home: home.clone(), data_dir: data_dir.clone(), has_key: !key.is_empty(), pulse_dir }
+                    let settings = Settings { home: home.clone(), data_dir: data_dir.clone(), has_key: true, pulse_dir }
                     provide { ui.WindowHost, ui.desktop.Host.Live, FileDialogLive(first_installed(dialog_names(os))), http.ClientFetch(http.ClientFetchConfig.default()), FsReadLive(home), FsWriteLive(home, data_dir) } {
                         provide { ConsentLive(consent), FixedBudget(SESSION_CALLS, SESSION_UNITS), SarvamLive(key), DocAiLive(key), SaarasLive(key), TokenFactoryLive(key, fast_model()), PrismLive(key), TranslateLive(key), BulbulLive(key), PlayerLive(data_dir, player_program(os)) } {
                             let code = run_window(move settings)
@@ -31,8 +35,7 @@ pub fn main() -> u8 {
                     }
                 }
                 .Capture { prompt, file } => {
-                    let key = std.sys.Env.var("SARVAM_API_KEY") ?? ""
-                    if key.is_empty() {
+                    let .Some(key) = Secrets.sarvam_key() else {
                         std.sys.Stdio.eprintln("SARVAM_API_KEY is not set")
                         return 2
                     }
@@ -50,8 +53,7 @@ pub fn main() -> u8 {
                     }
                 }
                 .Pulse { dir } => {
-                    let key = std.sys.Env.var("SARVAM_API_KEY") ?? ""
-                    if key.is_empty() {
+                    let .Some(key) = Secrets.sarvam_key() else {
                         std.sys.Stdio.eprintln("SARVAM_API_KEY is not set")
                         return 2
                     }
@@ -66,8 +68,7 @@ pub fn main() -> u8 {
                     }
                 }
                 .Speak { id, lang } => {
-                    let key = std.sys.Env.var("SARVAM_API_KEY") ?? ""
-                    if key.is_empty() {
+                    let .Some(key) = Secrets.sarvam_key() else {
                         std.sys.Stdio.eprintln("SARVAM_API_KEY is not set")
                         return 2
                     }
@@ -82,6 +83,8 @@ pub fn main() -> u8 {
                 .Forget { id } => run_forget(id)
                 .Agree => run_agree(data_dir)
                 .Revoke => run_revoke(data_dir)
+                .ForgetAll => run_forget_all(data_dir)
+                }
             }
         }
     }
