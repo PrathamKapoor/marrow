@@ -1,0 +1,38 @@
+namespace marrow
+
+/// Round-trips and contract checks for the approved-draft calendar serializer.
+test "a dated draft becomes all-day events with correct spans and no reminders" {
+    let body = "1. 15 January 2027: Pay maintenance of Rs. 6,200\n2. 31 January 2027: Submit Form B\n3. No date here at all"
+    let made = ics_for("Circular", body, 1_800_000_000_000)
+    assert made.starts_with("BEGIN:VCALENDAR\r\n")
+    assert made.contains("BEGIN:VEVENT")
+    assert made.contains("DTSTART;VALUE=DATE:20270115")
+    assert made.contains("DTEND;VALUE=DATE:20270116")
+    assert made.contains("DTSTART;VALUE=DATE:20270131")
+    assert made.contains("DTEND;VALUE=DATE:20270201")
+    // The undated line never becomes an event.
+    assert !made.contains("No date here")
+    assert !made.contains("VALARM")
+    assert made.ends_with("END:VCALENDAR\r\n")
+}
+
+test "a draft with nothing dated makes no calendar at all" {
+    assert ics_for("Letter", "Dear landlord,\n\nPlease fix the tap.") == ""
+}
+
+test "a leap day spans into March" {
+    let made = ics_for("Leap", "1. 29/02/2028: One clear day", 0)
+    assert made.contains("DTSTART;VALUE=DATE:20280229")
+    assert made.contains("DTEND;VALUE=DATE:20280301")
+}
+
+test "a comma and a semicolon in the action are escaped" {
+    let made = ics_for("Esc", "1. 3 May 2027: say \"hello\", twice; seriously", 0)
+    assert made.contains("SUMMARY:3 May 2027\\: say \"hello\"\\, twice\\; seriously")
+}
+
+test "the year-end event spans into the new year" {
+    let made = ics_for("Year", "1. 31/12/2027: Year end", 0)
+    assert made.contains("DTSTART;VALUE=DATE:20271231")
+    assert made.contains("DTEND;VALUE=DATE:20280101")
+}

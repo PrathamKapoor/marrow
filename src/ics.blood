@@ -1,0 +1,62 @@
+namespace marrow
+
+/// Calendar serialization for approved drafts: one all-day event per dated action line, no
+/// reminders, no invented locations. Date reading is the native date_order semantics, so a
+/// guessed or ambiguous date never becomes an event. Answers "" when the draft holds no dated
+/// action. Mirrors web/src/lib/exports.ts behavior.
+/// Zero-pads a two-digit calendar part.
+priv fn two(n: u64) -> str {
+    if n < 10 { return "0${n}" }
+    "${n}"
+}
+
+priv fn ics_day(key: u64) -> str {
+    let year = key / 10_000
+    let month = (key % 10_000) / 100
+    let day = key % 100
+    "${year}${two(month)}${two(day)}"
+}
+
+/// The day after `key`: leap years included, so an all-day event spans exactly its day.
+priv fn next_day(key: u64) -> u64 {
+    let year = key / 10_000
+    let month = (key % 10_000) / 100
+    let day = key % 100
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+    let last: u64 = if month == 2 {
+        if leap { 29 } else { 28 }
+    } else if month == 4 || month == 6 || month == 9 || month == 11 {
+        30
+    } else {
+        31
+    }
+    if day < last { return key + 1 }
+    if month < 12 { return (year * 10_000) + ((month + 1) * 100) + 1 }
+    ((year + 1) * 10_000) + 101
+}
+
+/// RFC 5545 escapes the backslash, the semicolon, the comma and newlines.
+priv fn ics_escape(text: str) -> str {
+    text.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+}
+
+/// The whole approved draft as a VCALENDAR. `now_unix` is the DTSTAMP moment in Unix seconds.
+pub fn ics_for(title: str, body: str, now_unix: u64) -> str {
+    let stamp = "${now_unix}Z"
+    let made: u64 = 0
+    let out: str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Marrow//Draft//EN\r\nCALSCALE:GREGORIAN"
+    for line in body.split("\n") {
+        let clean = line.trim()
+        let skip = marker_len(clean)
+        if skip == 0 { continue }
+        let text = clean[skip..clean.len()].clone()
+        let key = date_key(text)
+        if key == 99_999_999 { continue }
+        made = made + 1
+        let escaped = ics_escape(text)
+        let event = "\r\nBEGIN:VEVENT\r\nUID:${key}-${made}@marrow.local\r\nDTSTAMP:${stamp}\r\nDTSTART;VALUE=DATE:${ics_day(key)}\r\nDTEND;VALUE=DATE:${ics_day(next_day(key))}\r\nSUMMARY:${escaped}\r\nEND:VEVENT"
+        out = "${out}${event}"
+    }
+    if made == 0 { return "" }
+    "${out}\r\nEND:VCALENDAR\r\n"
+}
