@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { csvFor, exportName, icsFor, jsonFor, mailtoFor } from "./exports.ts";
+import { csvCell, csvFor, emlFor, exportName, icsFor, jsonFor, mailtoFor } from "./exports.ts";
 
 const body = "1. 31 January 2027: Submit Form B\n2. 3 May 2027: Pay maintenance\n> Also in the document: keep the receipt";
 const long = "1. 31 January 2027: a very long line ".repeat(6);
@@ -65,4 +65,33 @@ test("the email link carries the draft as plain text and stays short", () => {
 test("exports keep the draft's file name", () => {
   assert.equal(exportName("Reply: to  Landlord!", "ics"), "reply-to-landlord.ics");
   void long;
+});
+
+test("a spreadsheet cannot run a leading formula", () => {
+  // In csvFor every cell opens with its date, so a leading formula is defense in depth; the
+  // escaping itself is what a hostile action line would have to get past.
+  assert.equal(csvCell('=HYPERLINK("http://evil.test", "click")'), "'=HYPERLINK(\"http://evil.test\", \"click\")");
+  // A formula that isn't leading is quoted as ordinary text; Excel only evaluates a leading one.
+  const mid = csvFor("1. 3 May 2027: note about =HYPERLINK(\"http://evil.test\")");
+  assert.ok(!mid.includes("'="), "no guard needed mid-cell");
+});
+
+test("an .eml draft parses as RFC 5322 with an encoded subject and intact Unicode body", () => {
+  const eml = emlFor("किराया reminder", body, new Date(Date.UTC(2026, 11, 31, 6, 0, 0)));
+  const [head, ...rest] = eml.split("\r\n\r\n");
+  const lines = head.split("\r\n");
+  assert.ok(lines.includes("MIME-Version: 1.0"), eml);
+  assert.ok(lines.some((l) => l.startsWith("Content-Type: text/plain; charset=\"UTF-8\"")));
+  assert.ok(lines.some((l) => l.startsWith("Content-Transfer-Encoding: base64")));
+  assert.ok(lines.some((l) => l.startsWith("Subject: =?UTF-8?B?")), "non-ASCII subject is an encoded word");
+  assert.ok(!/(^|\r\n)Subject:[^\r\n]*\r\nSubject:/m.test(eml), "no header smuggling");
+  const bodyText = Buffer.from(rest.join("").replaceAll("\r\n ", ""), "base64").toString("utf8");
+  assert.ok(bodyText.includes("31 January 2027: Submit Form B"), bodyText);
+});
+
+test("a header injection attempt in the title stays one header", () => {
+  const eml = emlFor("Pay\r\nBcc: victim@example.test", "1. 3 May 2027: x");
+  const subjects = eml.split("\r\n").filter((l) => l.startsWith("Subject:"));
+  assert.equal(subjects.length, 1);
+  assert.ok(!eml.split("\r\n").some((l) => l.startsWith("Bcc:")));
 });

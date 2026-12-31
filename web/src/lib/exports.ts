@@ -76,7 +76,13 @@ export function icsFor(title: string, body: string, stamp = new Date()): string 
   return lines.flatMap(fold).join("\r\n") + "\r\n";
 }
 
-const csvCell = (text: string): string => (/[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text);
+/** Spreadsheet programs run a leading =, +, - or @ as a formula; a leading apostrophe keeps it
+    text (Excel and LibreOffice drop the apostrophe on display). Exported for regression tests:
+    in `csvFor` every cell starts with its date, so the guard is defense in depth. */
+export function csvCell(text: string): string {
+  const guarded = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return /[",\n]/.test(guarded) ? `"${guarded.replaceAll('"', '""')}"` : guarded;
+};
 
 /** The draft's dated actions as a table: date, what. */
 export function csvFor(body: string): string {
@@ -118,6 +124,44 @@ export function mailtoFor(title: string, body: string): string {
   let cut = text.slice(0, 600).replace(/\s+\S*$/, "");
   while (encodeURIComponent(cut).length > 1_800 && cut) cut = cut.slice(0, Math.max(0, cut.length - 60)).replace(/\s+\S*$/, "");
   return `mailto:?subject=${encodeURIComponent(title.trim())}&body=${encodeURIComponent(cut)}`;
+}
+
+/** Bytes to base64 without the spread operator, which would overflow on long bodies. */
+const base64 = (text: string): string => {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+};
+
+/** Header text for RFC 5322: CR, LF and NUL would smuggle extra headers, and non-ASCII rides in
+    an RFC 2047 encoded word. */
+function headerValue(text: string): string {
+  const clean = text.replace(/[\r\n\0]+/g, " ").trim();
+  return /^[\x20-\x7e]*$/.test(clean) ? clean : `=?UTF-8?B?${base64(clean)}?=`;
+}
+
+const foldBase64 = (text: string): string => (text.match(/.{1,76}/g) ?? []).join("\r\n ");
+
+/** A reviewed draft as an RFC 5322 `.eml` draft message: UTF-8 body, base64-encoded so no mail
+    transport can mangle Devanagari or line endings, and a header subject that cannot smuggle
+    extra headers. Nothing is sent - the file is a draft for the reader's own mail program. */
+export function emlFor(title: string, body: string, stamp = new Date()): string {
+  const subject = headerValue(title.trim());
+  const text = proseLines(body).map((l) => l.text).join("\r\n");
+  const encoded = base64(text);
+  const date = stamp.toUTCString().replace(/GMT$/, "+0000");
+  const id = `${stamp.getTime()}.${Math.floor(stamp.getMilliseconds() * 1000)}@marrow.local`;
+  const headers = [
+    "From: marrow@local",
+    "Subject: " + (subject.length > 76 ? fold(subject).join("\r\n ") : subject),
+    `Date: ${date}`,
+    `Message-ID: <${id}>`,
+    "MIME-Version: 1.0",
+    'Content-Type: text/plain; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+  ];
+  return `${headers.join("\r\n")}\r\n\r\n${fold(encoded).join("\r\n")}\r\n`;
 }
 
 /** The file name each export gets, the same one the Markdown download uses, without its .md. */
