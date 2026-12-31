@@ -6,7 +6,7 @@ namespace marrow
 priv const SPEECH_OK: str = r#"{"request_id":"r","audios":["UklGRiUAAABXQVZFZm10IAQAAAABAAEAgD4AAAB9AAACAAEAZGF0YQEAAAAA"]}"#
 
 priv fn speak_with(lang: str, status: u16, reply: str) -> (Result<Vec<u8>, AppError>, Vec<http.ClientRequest>) {
-    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), ConsentOn } {
         http.ClientStubCtrl.on_post("/text-to-speech", status, reply)
         let got: Result<Vec<u8>, AppError> = try run_speech("test-key", "नमस्ते", lang)
         (move got, http.ClientStubCtrl.requests())

@@ -36,7 +36,7 @@ priv fn poll(status: u16, body: str) -> Poll { Poll { status, body: body.clone()
 priv fn read_with(started: Poll, polls: Vec<Poll>, results: str) -> (Result<str, AppError>, u64) {
     provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
         http.ClientStubCtrl.on_post("/doc-ai/v1/job/parse", started.status, started.body)
-        let got: Result<str, AppError> = provide { JobClock(polls, results) } {
+        let got: Result<str, AppError> = provide { JobClock(polls, results), ConsentOn } {
             try run_parse_job("test-key", b"%PDF")
         }
         (move got, http.ClientStubCtrl.request_count())
@@ -67,7 +67,7 @@ test "a document goes from submit through pending to a queued draft with its ext
         std.sys.write_text("/Users/me/bill.pdf", "%PDF bill")?
         http.ClientStubCtrl.on_post("/doc-ai/v1/job/parse", 201, STARTED)
         provide { JobClock([poll(200, PENDING), poll(200, COMPLETED)], RESULTS) } {
-            provide { DbLive("/data/marrow.db"), FsReadLive(HOME), DocAiLive("test-key"), SarvamSeesDocument } {
+            provide { DbLive("/data/marrow.db"), FsReadLive(HOME), ConsentOn, DocAiLive("test-key"), SarvamSeesDocument } {
                 let got = capture_with("draft a reminder", .Some("~/bill.pdf"))
                 assert got == .Ok(1)
                 let item = Db.get_item(1)?

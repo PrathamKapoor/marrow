@@ -11,6 +11,8 @@ test "parse_command accepts each mode" {
     assert parse_command(["speak", "7"]) == .Some(Command.Speak { id: 7, lang: .None })
     assert parse_command(["speak", "7", "--lang", "hi-IN"]) == .Some(Command.Speak { id: 7, lang: .Some("hi-IN") })
     assert parse_command(["pulse", "--dir", "~/Down loads"]) == .Some(Command.Pulse { dir: "~/Down loads" })
+    assert parse_command(["agree"]) == .Some(Command.Agree)
+    assert parse_command(["revoke"]) == .Some(Command.Revoke)
 }
 
 test "parse_command refuses malformed input" {

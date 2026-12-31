@@ -95,6 +95,16 @@ pub layer PlayerMock(finishes: bool): Player {
     fn play(_wav: Vec<u8>, _stops: std.sync.Channel<()>) -> bool fails { AppError } { finishes }
 }
 
+/// Consent already on record, for tests of what sits above the gate.
+pub layer ConsentOn: Consent {
+    fn granted() -> bool fails { AppError } { true }
+}
+
+/// No consent on record, for tests that prove the gate refuses.
+pub layer ConsentOff: Consent {
+    fn granted() -> bool fails { AppError } { false }
+}
+
 /// Prints each sound that `BulbulMock` made, one a line.
 pub layer PlayerPrints: Player needs { std.sys.Stdio } {
     fn play(wav: Vec<u8>, _stops: std.sync.Channel<()>) -> bool fails { AppError } {

@@ -21,7 +21,7 @@ pub shareable service DocAi {
     fn read_document(data: [u8]) -> str fails { AppError };
 }
 
-pub layer DocAiLive(key: str): DocAi needs { http.Client, std.sys.Clock } {
+pub layer DocAiLive(key: str): DocAi needs { http.Client, std.sys.Clock, Consent } {
     fn read_document(data: [u8]) -> str fails { AppError } { run_parse_job(key, data)? }
 }
 
@@ -49,7 +49,8 @@ priv struct ParsedDocument { partial: Option<bool>, pages: Vec<Page> }
 @derive(std.Json)
 priv struct JobResults { status: str, documents: Vec<ParsedDocument> }
 
-priv fn run_parse_job(key: str, data: [u8]) -> str needs { http.Client, std.sys.Clock } fails { AppError } {
+priv fn run_parse_job(key: str, data: [u8]) -> str needs { http.Client, std.sys.Clock, Consent } fails { AppError } {
+    require_consent()?
     let job_id = submit_job(key, data)?
     wait_for_job(key, job_id)?
     decode_results(get_patiently(key, "$JOBS_URL/$job_id/results")?)?

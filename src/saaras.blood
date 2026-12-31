@@ -16,7 +16,7 @@ pub shareable service Saaras {
     fn transcribe(data: [u8], mime: str) -> str fails { AppError };
 }
 
-pub layer SaarasLive(key: str): Saaras needs { http.Client, std.sys.Clock } {
+pub layer SaarasLive(key: str): Saaras needs { http.Client, std.sys.Clock, Consent } {
     fn transcribe(data: [u8], mime: str) -> str fails { AppError } { run_transcription(key, data, mime)? }
 }
 
@@ -40,7 +40,8 @@ pub fn decode_transcript(reply: str) -> str fails { AppError } {
     text
 }
 
-priv fn run_transcription(key: str, data: [u8], mime: str) -> str needs { http.Client, std.sys.Clock } fails { AppError } {
+priv fn run_transcription(key: str, data: [u8], mime: str) -> str needs { http.Client, std.sys.Clock, Consent } fails { AppError } {
+    require_consent()?
     let boundary = form_boundary(data)
     let form = upload_form(data, boundary, [("model", SAARAS_MODEL), ("mode", "transcribe")], mime)
     let reply = send_for_text(with_key(upload_request(LISTEN_URL, move form, boundary)?, key)?) catch {
@@ -82,7 +83,7 @@ priv struct BatchFile { state: str, error_message: Option<str>, outputs: Option<
 @derive(std.Json)
 priv struct BatchState { job_state: str, error_message: Option<str>, job_details: Option<Vec<BatchFile>> }
 
-priv fn transcribe_long(key: str, data: [u8], mime: str) -> str needs { http.Client, std.sys.Clock } fails { AppError } {
+priv fn transcribe_long(key: str, data: [u8], mime: str) -> str needs { http.Client, std.sys.Clock, Consent } fails { AppError } {
     let wanted = NewJob { job_parameters: JobParameters { model: SAARAS_MODEL, mode: "transcribe", language_code: "unknown" } }
     let job_id = decode_job_id(send_for_text(json_post(key, BATCH_URL, std.json.encode(wanted))?)?)?
     let files = std.json.encode(JobFiles { job_id: job_id.clone(), files: [BATCH_NAME] })

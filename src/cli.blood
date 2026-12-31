@@ -1,7 +1,7 @@
 /// Command-line parsing, kept apart from `main` so it can be tested without a host.
 namespace marrow
 
-pub const USAGE: str = "usage: marrow [ui] | capture [--file <path>] \"<prompt>\" | speak <id> [--lang <code>] | pulse --dir <path> | list | approve <id> | skip <id> | undo <id>"
+pub const USAGE: str = "usage: marrow [ui] | capture [--file <path>] \"<prompt>\" | speak <id> [--lang <code>] | pulse --dir <path> | list | approve <id> | skip <id> | undo <id> | forget <id> | agree | revoke"
 
 @derive(std.Eq, std.Show)
 pub enum Command {
@@ -14,6 +14,10 @@ pub enum Command {
     /// Deletes one item and everything the store keeps about it: the queue row, its translation,
     /// its undo record and its journal history. The files an approval already wrote stay on disk.
     Forget { id: i64 },
+    /// Records the agreement that lets provider requests leave the device.
+    Agree,
+    /// Deletes the agreement, so nothing can leave the device until `agree` runs again.
+    Revoke,
     Pulse { dir: str },
     /// `None` speaks the language the draft is shown in.
     Speak { id: i64, lang: Option<str> },
@@ -23,6 +27,8 @@ pub enum Command {
 pub fn parse_command(args: [str]) -> Option<Command> {
     if args.is_empty() || (args.len() == 1 && args[0] == "ui") { return .Some(Command.Ui) }
     if args.len() == 1 && args[0] == "list" { return .Some(Command.List) }
+    if args.len() == 1 && args[0] == "agree" { return .Some(Command.Agree) }
+    if args.len() == 1 && args[0] == "revoke" { return .Some(Command.Revoke) }
     if args.len() == 4 && args[0] == "capture" && args[1] == "--file" && !args[2].is_empty() {
         return capture_command(args[3], .Some(args[2].clone()))
     }
@@ -193,6 +199,24 @@ pub fn run_forget(id: i64) -> u8 needs { Db, std.sys.Stdio } {
     try {
         Db.forget_item(id)?
         say("Forgot #$id. Its records are gone; a file an earlier approval wrote stays where it is.\n")?
+        0
+    } catch { e => report(std.text.show(e)) }
+}
+
+/// Records the agreement that lets provider requests leave the device, and says how to take it back.
+pub fn run_agree(data_dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    try {
+        say(agree_to(data_dir)?)?
+        say("\n")?
+        0
+    } catch { e => report(std.text.show(e)) }
+}
+
+/// Deletes the agreement. Until `agree` runs again, every provider request is refused.
+pub fn run_revoke(data_dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        say(revoke_consent(data_dir)?)?
+        say("\n")?
         0
     } catch { e => report(std.text.show(e)) }
 }
