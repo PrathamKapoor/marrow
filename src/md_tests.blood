@@ -1,7 +1,6 @@
 namespace marrow
 
 /// Contract checks for the approved-draft Markdown serializer.
-
 test "the approved draft keeps its exact words under one heading" {
     let made = md_for("Circular", "1. 15 January 2027: Pay\n\nSee the office.")
     assert made.starts_with("# Circular\n\n")
