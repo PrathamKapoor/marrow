@@ -1,0 +1,19 @@
+namespace marrow
+
+/// Contract checks for the versioned JSON export. The produced text is parsed back by the
+/// reader, so the checks assert the exact JSON shape an independent parser would see.
+
+test "actions carry their certain dates and escaping stays intact" {
+    let made = json_for("Circular", "1. 15 January 2027: Pay \"rent\"\n2. 20 January 2027: Lift closed")
+    assert made.starts_with("{\"schema\":1,\"title\":\"Circular\",\"actions\":[")
+    assert made.contains("{\"date\":\"2027-01-15\",\"what\":\"15 January 2027: Pay \\\"rent\\\"\"}")
+    assert made.contains("{\"date\":\"2027-01-20\",\"what\":\"20 January 2027: Lift closed\"}")
+    assert made.ends_with("],\"notes\":[]}")
+}
+
+test "a guessed date stays an action without a date, and notes ride along" {
+    let made = json_for("Mix", "1. 01/02/2027: Ambiguous\n\nA plain note from the office")
+    assert made.contains("{\"what\":\"01/02/2027: Ambiguous\"}")
+    assert made.contains("\"notes\":[\"A plain note from the office\"]")
+    assert !made.contains("\"date\":\"2027-02-01\"")
+}

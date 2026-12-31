@@ -1,0 +1,49 @@
+namespace marrow
+
+/// Versioned JSON export of an approved draft. The approved words are carried exactly; dates in
+/// actions become `YYYY-MM-DD` (certain ones only, native date_order semantics); every other
+/// non-empty line lands in `notes`. Escaping covers quotes, backslashes and newlines.
+priv fn json_str(text: str) -> str {
+    text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+}
+
+priv fn json_date(key: u64) -> str {
+    let year = key / 10_000
+    let month = (key % 10_000) / 100
+    let day = key % 100
+    "${year}-${two(month)}-${two(day)}"
+}
+
+/// The whole approved draft as schema-version 1 JSON. `actions` carry certain dates; guessed and
+/// undated lines stay actions without a date, and every other non-empty line is a note.
+pub fn json_for(title: str, body: str) -> str {
+    let made: u64 = 0
+    let out: str = "{\"schema\":1,\"title\":\"${json_str(title)}\",\"actions\":["
+    for line in body.split("\n") {
+        let clean = line.trim()
+        if clean.is_empty() { continue }
+        let skip = marker_len(clean)
+        if skip == 0 { continue }
+        let text = clean[skip..clean.len()].clone()
+        let key = date_key(text)
+        let entry = if key == 99_999_999 {
+            "{\"what\":\"${json_str(text)}\"}"
+        } else {
+            "{\"date\":\"${json_date(key)}\",\"what\":\"${json_str(text)}\"}"
+        }
+        let comma = if made > 0 { "," } else { "" }
+        out = "${out}${comma}${entry}"
+        made = made + 1
+    }
+    out = "${out}],\"notes\":["
+    let noted: u64 = 0
+    for line in body.split("\n") {
+        let clean = line.trim()
+        if clean.is_empty() { continue }
+        if marker_len(clean) != 0 { continue }
+        let comma = if noted > 0 { "," } else { "" }
+        out = "${out}${comma}\"${json_str(clean)}\""
+        noted = noted + 1
+    }
+    "${out}]}"
+}
