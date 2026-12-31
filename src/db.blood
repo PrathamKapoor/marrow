@@ -111,6 +111,10 @@ pub shareable service Db {
     /// Everything approved or skipped, latest decision first.
     fn list_activity() -> Vec<Activity> fails { AppError };
     fn skip_item(id: i64) fails { AppError };
+    /// Deletes one item and every record the store keeps about it: the queue row, its translation,
+    /// its undo record and its journal history. Files an approval already wrote are untouched.
+    /// Answers `NotFound` when there is nothing to forget.
+    fn forget_item(id: i64) fails { AppError };
     /// Atomically marks a pending item as `done`, which is `Approved` or `AutoDone`, and logs how
     /// to undo `op`; returns the journal entry, whose state starts at `Intent`. Runs before the
     /// file change, so a crash can never leave a change without its undo record or its intent.
@@ -221,6 +225,7 @@ pub layer DbLive(path: str): Db needs { std.sys.Fs, std.sys.Clock } {
     fn list_items() -> Vec<Item> fails { AppError } { list_items_at(path)? }
     fn list_activity() -> Vec<Activity> fails { AppError } { list_activity_at(path)? }
     fn skip_item(id: i64) fails { AppError } { skip_item_at(path, id)? }
+    fn forget_item(id: i64) fails { AppError } { forget_item_at(path, id)? }
     fn begin_approval(id: i64, op: FileOp, done: Status, revision: i64, content_hash: str, content_size: i64) -> JournalEntry fails { AppError } { begin_approval_at(path, id, op, done, revision, content_hash, content_size)? }
     fn cancel_approval(id: i64, undo_id: i64) fails { AppError } { cancel_approval_at(path, id, undo_id)? }
     fn journal_open(item_id: i64) -> Option<JournalEntry> fails { AppError } { journal_open_at(path, item_id)? }
@@ -383,6 +388,23 @@ priv fn skip_item_at(path: str, id: i64) needs { std.sys.Fs, std.sys.Clock } fai
         db.exec_params("UPDATE items SET status = 'skipped', decided_at = ? WHERE id = ? AND status = 'pending'", [.Int(unix_seconds()), .Int(id)])?
     } catch { e => fail sql_error(e) }
     if changed == 0 { refuse_transition(path, id)? }
+}
+
+/// Deletes one item and everything the store keeps about it, in one transaction so an interrupted
+/// forget cannot leave half the records behind. Approved, pending, skipped and undone rows all go.
+priv fn forget_item_at(path: str, id: i64) needs { std.sys.Fs, std.sys.Clock } fails { AppError } {
+    let gone = try {
+        let db = open_db(path)?
+        defer bsqlite.Database.close(move db)
+        db.transaction_immediate { mut tx =>
+            let _ = tx.exec_params("DELETE FROM journal WHERE item_id = ?", [.Int(id)])?
+            let _ = tx.exec_params("DELETE FROM undo_log WHERE item_id = ?", [.Int(id)])?
+            let _ = tx.exec_params("DELETE FROM translations WHERE item_id = ?", [.Int(id)])?
+            let _ = tx.exec_params("DELETE FROM items WHERE id = ?", [.Int(id)])?
+            tx.last_insert_rowid()
+        }?
+    } catch { e => fail sql_error(e) }
+    if gone == 0 { fail AppError.NotFound { id } }
 }
 
 priv fn undo_params(id: i64, op: FileOp) -> Vec<bsqlite.OwnedVal> needs { std.sys.Clock } {

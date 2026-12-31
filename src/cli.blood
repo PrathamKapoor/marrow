@@ -11,6 +11,9 @@ pub enum Command {
     Approve { id: i64 },
     Skip { id: i64 },
     Undo { id: i64 },
+    /// Deletes one item and everything the store keeps about it: the queue row, its translation,
+    /// its undo record and its journal history. The files an approval already wrote stay on disk.
+    Forget { id: i64 },
     Pulse { dir: str },
     /// `None` speaks the language the draft is shown in.
     Speak { id: i64, lang: Option<str> },
@@ -34,6 +37,7 @@ pub fn parse_command(args: [str]) -> Option<Command> {
         "skip" => parse_id(args[1]).map { move id => Command.Skip { id } }
         "speak" => parse_id(args[1]).map { move id => Command.Speak { id, lang: .None } }
         "undo" => parse_id(args[1]).map { move id => Command.Undo { id } }
+        "forget" => parse_id(args[1]).map { move id => Command.Forget { id } }
         _ => .None
     }
 }
@@ -178,6 +182,17 @@ pub fn run_skip(id: i64) -> u8 needs { Db, std.sys.Stdio } {
     try {
         Db.skip_item(id)?
         say("Skipped #$id\n")?
+        0
+    } catch { e => report(std.text.show(e)) }
+}
+
+/// Deletes one item and every record the store keeps about it. The extraction, the draft, the
+/// translation, the undo record and the journal history all go; a file an approval already wrote
+/// stays on disk, because deleting a queue row is not a file operation.
+pub fn run_forget(id: i64) -> u8 needs { Db, std.sys.Stdio } {
+    try {
+        Db.forget_item(id)?
+        say("Forgot #$id. Its records are gone; a file an earlier approval wrote stays where it is.\n")?
         0
     } catch { e => report(std.text.show(e)) }
 }

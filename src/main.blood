@@ -78,6 +78,7 @@ pub fn main() -> u8 {
                 .Undo { id } => provide { FsReadLive(home), FsWriteLive(home, data_dir) } { run_undo(id) }
                 .Approve { id } => provide { FsReadLive(home), FsWriteLive(home, data_dir) } { run_approve(id, std.path.join(data_dir, "drafts")) }
                 .Skip { id } => run_skip(id)
+                .Forget { id } => run_forget(id)
             }
         }
     }
