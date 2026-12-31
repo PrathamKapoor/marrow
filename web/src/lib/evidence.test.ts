@@ -15,6 +15,24 @@ const draft = `1. 15 January 2027: Pay maintenance of Rs. 6,200
 3. 31 January 2027: Submit Form B
 4. 5 March 2027: Repaint the whole building`;
 
+test("an invented amount is named as unverified even when the action is supported", () => {
+  const made = evidenceFor("1. 15 January 2027: Pay maintenance of Rs. 9,999", extract);
+  assert.equal(made[0].status, "supported", "the words match, the money does not");
+  assert.deepEqual(made[0].amounts, ["Rs. 9,999"]);
+  assert.deepEqual(made[0].amountsVerified, [false], "Rs. 9,999 appears nowhere in the source");
+});
+
+test("a verbatim amount verifies", () => {
+  const made = evidenceFor("1. 15 January 2027: Pay maintenance of Rs. 6,200", extract);
+  assert.deepEqual(made[0].amountsVerified, [true]);
+});
+
+test("form and reference identifiers are carried for the reader", () => {
+  const made = evidenceFor("1. 31 January 2027: Submit Form B, A/c 4471", extract);
+  assert.ok(made[0].identifiers.some((i) => i.toLowerCase().startsWith("form b")));
+  assert.ok(made[0].identifiers.some((i) => i.includes("4471")));
+});
+
 test("the extract becomes paragraph segments in reading order, without invented pages", () => {
   const made = sourceSegments(extract);
   assert.equal(made.length, 4);
