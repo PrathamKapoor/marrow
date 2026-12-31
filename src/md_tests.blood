@@ -1,0 +1,18 @@
+namespace marrow
+
+/// Contract checks for the approved-draft Markdown serializer.
+
+test "the approved draft keeps its exact words under one heading" {
+    let made = md_for("Circular", "1. 15 January 2027: Pay\n\nSee the office.")
+    assert made.starts_with("# Circular\n\n")
+    assert made.contains("1. 15 January 2027: Pay")
+    assert made.ends_with("See the office.\n")
+}
+
+test "an empty body still names the draft" {
+    assert md_for("Only a title", "  ") == "# Only a title\n"
+}
+
+test "the title is trimmed once, not reformatted" {
+    assert md_for("  Padded  ", "x") == "# Padded\n\nx\n"
+}
