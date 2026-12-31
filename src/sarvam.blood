@@ -171,7 +171,7 @@ pub fn StreamText.finish(s: StreamText) -> str fails { AppError } {
 // --- Live provider ---
 
 pub layer SarvamLive(key: str): SarvamApi
-    needs { http.Client, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, Consent }
+    needs { http.Client, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, Consent, Budget }
 {
     fn complete(body: str) -> str fails { AppError } { decode_reply(send_for_text(json_post(key, CHAT_URL, body)?)?)? }
     fn stream(body: str, preview: std.sync.Sink<str>) -> str fails { AppError } {
@@ -199,8 +199,9 @@ priv fn with_key(move req: http.ClientRequest, key: str) -> http.ClientRequest f
     }
 }
 
-priv fn json_post(key: str, url: str, body: str) -> http.ClientRequest needs { Consent } fails { AppError } {
+priv fn json_post(key: str, url: str, body: str) -> http.ClientRequest needs { Consent, Budget } fails { AppError } {
     require_consent()?
+    charge_text(body.len())?
     with_key(http.ClientRequest.post(allowed(url))?.with_json_body(body), key)?
 }
 
@@ -217,7 +218,7 @@ priv fn send_for_text(req: http.ClientRequest) -> str needs { http.Client } fail
 }
 
 priv fn stream_chat(key: str, body: str, preview: std.sync.Sink<str>) -> str
-    needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, Consent } fails { AppError }
+    needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, Consent, Budget } fails { AppError }
 {
     let req = json_post(key, CHAT_URL, body)?.with_timeout(http.ClientTimeout.streaming())
     let s = http.HttpStream.open(req, http.StreamConfig.default()) catch { e => fail client_error(move e) }

@@ -652,6 +652,7 @@ pub fn error_line(e: AppError) -> str {
         .Stuck { id, detail } => "Item $id says approved, but nothing changed on disk: ${clipped(detail, MAX_DETAIL)}"
         .NotAutomatic { id } => "Item $id needs your approval."
         .NoConsent { detail } => clipped(detail, MAX_DETAIL)
+        .BudgetSpent { detail } => clipped(detail, MAX_DETAIL)
         .NotUndoable { id } => "Item $id has no file move to undo."
         .UndoConflict { id } => "The file of item $id changed since Marrow moved it. Nothing was touched."
         .UndoNotSaved { id, detail } => "The file is back, but item $id couldn't be updated: ${clipped(detail, MAX_DETAIL)}"

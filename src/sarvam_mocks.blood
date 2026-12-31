@@ -105,6 +105,11 @@ pub layer ConsentOff: Consent {
     fn granted() -> bool fails { AppError } { false }
 }
 
+/// An allowance no test can spend, for tests of what sits above the budget.
+pub layer LooseBudget: Budget {
+    fn charge(_units: u64) fails { AppError } {}
+}
+
 /// Prints each sound that `BulbulMock` made, one a line.
 pub layer PlayerPrints: Player needs { std.sys.Stdio } {
     fn play(wav: Vec<u8>, _stops: std.sync.Channel<()>) -> bool fails { AppError } {

@@ -17,7 +17,7 @@ pub shareable service Prism {
     fn triage(facts: FileFacts) -> Verdict fails { AppError };
 }
 
-pub layer PrismLive(key: str): Prism needs { http.Client, Consent } {
+pub layer PrismLive(key: str): Prism needs { http.Client, Consent, Budget } {
     fn triage(facts: FileFacts) -> Verdict fails { AppError } {
         decode_verdict(send_for_text(json_post(key, DECISION_URL, triage_request(facts)?)?)?)?
     }

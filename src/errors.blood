@@ -37,6 +37,8 @@ pub enum AppError {
     NotAutomatic { id: i64 },
     /// A provider request was refused because no consent is on record; nothing was sent.
     NoConsent { detail: str },
+    /// This run's provider allowance is spent; the request was not sent.
+    BudgetSpent { detail: str },
     /// Only a file move that went through can be undone.
     NotUndoable { id: i64 },
     /// The file at the destination is no longer the one Marrow moved there, so undoing would move

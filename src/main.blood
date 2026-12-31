@@ -23,7 +23,7 @@ pub fn main() -> u8 {
                     let pulse_dir = std.sys.Env.var("MARROW_PULSE_DIR") ?? "~/Downloads"
                     let settings = Settings { home: home.clone(), data_dir: data_dir.clone(), has_key: !key.is_empty(), pulse_dir }
                     provide { ui.WindowHost, ui.desktop.Host.Live, FileDialogLive(first_installed(dialog_names(os))), http.ClientFetch(http.ClientFetchConfig.default()), FsReadLive(home), FsWriteLive(home, data_dir) } {
-                        provide { ConsentLive(consent), SarvamLive(key), DocAiLive(key), SaarasLive(key), TokenFactoryLive(key, fast_model()), PrismLive(key), TranslateLive(key), BulbulLive(key), PlayerLive(data_dir, player_program(os)) } {
+                        provide { ConsentLive(consent), FixedBudget(SESSION_CALLS, SESSION_UNITS), SarvamLive(key), DocAiLive(key), SaarasLive(key), TokenFactoryLive(key, fast_model()), PrismLive(key), TranslateLive(key), BulbulLive(key), PlayerLive(data_dir, player_program(os)) } {
                             let code = run_window(move settings)
                             if code == OPEN_FAILED && !(os is .MacOs) { std.sys.Stdio.eprintln(NO_WINDOW) }
                             code
@@ -46,7 +46,7 @@ pub fn main() -> u8 {
                         })
                     }
                     provide { http.ClientFetch(http.ClientFetchConfig.default()) } {
-                        provide { ConsentLive(consent), SarvamLive(key), DocAiLive(key), SaarasLive(key), TokenFactoryLive(key, fast_model()), FsReadLive(home) } { run_capture(prompt, document, home) }
+                        provide { ConsentLive(consent), FixedBudget(RUN_CALLS, RUN_UNITS), SarvamLive(key), DocAiLive(key), SaarasLive(key), TokenFactoryLive(key, fast_model()), FsReadLive(home) } { run_capture(prompt, document, home) }
                     }
                 }
                 .Pulse { dir } => {
@@ -62,7 +62,7 @@ pub fn main() -> u8 {
                         }
                     }
                     provide { http.ClientFetch(http.ClientFetchConfig.default()), FsReadLive(home), FsWriteLive(home, data_dir) } {
-                        provide { ConsentLive(consent), SarvamLive(key), DocAiLive(key), SaarasLive(key), TokenFactoryLive(key, fast_model()), PrismLive(key) } { run_pulse(watched, home) }
+                        provide { ConsentLive(consent), FixedBudget(RUN_CALLS, RUN_UNITS), SarvamLive(key), DocAiLive(key), SaarasLive(key), TokenFactoryLive(key, fast_model()), PrismLive(key) } { run_pulse(watched, home) }
                     }
                 }
                 .Speak { id, lang } => {
@@ -72,7 +72,7 @@ pub fn main() -> u8 {
                         return 2
                     }
                     provide { http.ClientFetch(http.ClientFetchConfig.default()), PlayerLive(data_dir, player_program(os)) } {
-                        provide { ConsentLive(consent), TranslateLive(key), BulbulLive(key) } { run_speak(id, lang) }
+                        provide { ConsentLive(consent), FixedBudget(RUN_CALLS, RUN_UNITS), TranslateLive(key), BulbulLive(key) } { run_speak(id, lang) }
                     }
                 }
                 .List => provide { FsReadLive(home), FsWriteLive(home, data_dir) } { run_list() }
