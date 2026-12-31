@@ -2,7 +2,6 @@ namespace marrow
 
 /// Approved-draft Markdown serialization: the exact approved words under one canonical heading.
 /// Mirrors web/src/lib/exports.ts — the approved snapshot is never re-drafted or regenerated.
-
 /// The approved draft as a Markdown file: the title as the single top heading, the body as
 /// approved, trailing whitespace folded. The body's own headings are demoted one level by the
 /// reader's renderer; nothing else is touched, so what was approved is what ships.
