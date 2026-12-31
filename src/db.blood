@@ -59,6 +59,9 @@ pub struct Item {
     pub revision: i64 = 0,
 }
 
+/// The store's file name, next to its SQLite sidecars.
+pub const DB_FILE: str = "marrow.db"
+
 pub const MOVE_OP: str = "move_file"
 /// Logged when a move is undone, with the paths the other way round.
 pub const UNDO_OP: str = "undo_move"

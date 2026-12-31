@@ -13,6 +13,7 @@ test "parse_command accepts each mode" {
     assert parse_command(["pulse", "--dir", "~/Down loads"]) == .Some(Command.Pulse { dir: "~/Down loads" })
     assert parse_command(["agree"]) == .Some(Command.Agree)
     assert parse_command(["revoke"]) == .Some(Command.Revoke)
+    assert parse_command(["forget", "all"]) == .Some(Command.ForgetAll)
 }
 
 test "parse_command refuses malformed input" {
@@ -27,10 +28,25 @@ test "parse_command refuses malformed input" {
     assert parse_command(["approve", "0"]) is .None
     assert parse_command(["approve", "7", "8"]) is .None
     assert parse_command(["delete", "7"]) is .None
+    assert parse_command(["forget"]) is .None && parse_command(["forget", "ALL"]) is .None
     assert parse_command(["speak"]) is .None && parse_command(["speak", "x"]) is .None && parse_command(["speak", "0", "--lang", "hi-IN"]) is .None
     // Odia is `od-IN` at Sarvam, and a wrong code is refused before anything is sent.
     assert parse_command(["speak", "7", "--lang", "or-IN"]) is .None && parse_command(["speak", "7", "--lang"]) is .None
     assert parse_command(["pulse"]) is .None && parse_command(["pulse", "~/Downloads"]) is .None && parse_command(["pulse", "--dir", ""]) is .None
+}
+
+test "forget all removes the store, its sidecars and the consent record" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("/data/marrow.db", "db")?
+        std.sys.write_text("/data/marrow.db-wal", "wal")?
+        std.sys.write_text("/data/consent.json", "{}\n")?
+        std.sys.write_text("/data/drafts/kept.md", "kept")?
+        assert run_forget_all("/data") == 0
+        assert std.sys.Fs.stat("/data/drafts/kept.md")?.len == 4
+        for gone in ["/data/marrow.db", "/data/marrow.db-wal", "/data/consent.json"] {
+            assert path_kind(gone)? is .Nothing
+        }
+    }
 }
 
 // These run the real worker thread and channel. A worker that leaves the channel open would hang
