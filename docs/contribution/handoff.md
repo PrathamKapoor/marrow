@@ -1,6 +1,6 @@
 # Marrow contribution — handoff
 
-Updated: 2026-12-31 01:20 IST · A1 complete at the review gate: Blood 0.0.28 verified and pinned on native Windows, migration compiler-checked (35 errors to 0), VM tests 28/28, sandbox 10/10; native emit of the app blocked upstream (D-016). Draft PR text:
+Updated: 2026-12-31 10:50 IST · A2 complete at the review gate: web source review, semantic verification, export hardening, provenance, consent/deletion and the native race fix landed as nine individually scoped commits (49 tests green, native check zero errors, VM 30/30). Native feature parity and packaging remain for A3/A4.
 draft PR follow this checkpoint.
 
 1. **Mission + current milestone.** Independent contributor campaign to strengthen Marrow's trust,

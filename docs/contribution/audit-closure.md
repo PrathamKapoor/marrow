@@ -114,3 +114,33 @@ only in CI (macOS/Linux) — proof level `source + CI-pending` until the draft P
 - **CI run 52820304783 collected:** web job SUCCESS; ubuntu native failed at `blood check` on the
   pre-A1 code with a missing provenance receipt (workflow gap, fixed by `blood pkg fetch` steps);
   macOS cancelled. D-017 updated.
+## A2 appendix (2026-12-31)
+
+Feature work landed (web, all with regressions in the tracked suite, 62/62 at commit `44daac5`):
+
+- **F02/F05 source review:** `evidence.ts` data contract (per-action segments, honest
+  supported/unverified statuses, clear dates, written amounts with verbatim verification,
+  identifiers) + the pane's "Check against the source" disclosure with the full extract in
+  reading order and the reading-coverage note. Evidence compares the draft's original language,
+  so a translation can never fake a match. Commits `78def13`, `fc52b0c`, `743daff`.
+- **F03 verification:** amount verbatim checks (invented amounts flagged), identifier extraction
+  (Form B, A/c, receipts), joining the existing date coverage. Commit `743daff`.
+- **F09/F10 exports:** CSV formula-injection guard; `.eml` drafts (RFC 5322, base64 body,
+  RFC 2047 subject, header-injection proof, 76-octet folding); mailto retained. Commit `6661d9f`.
+- **F14 provenance:** `provenance.ts` (build identity, reading method, checks that ran with
+  computed counts, coverage facts, refinement count, approval state) carried in JSON exports.
+  Commit `d8a4c11`.
+- **F11 consent:** consent line + revocation (fail-closed captures), per-item deletion from the
+  pane. Commit `44daac5`.
+- **Native safety (commit `dae8f82`):** the concurrent-approval race fixed - the losing caller now
+  receives `NotPending` (both the `.Applying` and settled-entry interleavings), the verified
+  effect stands, and no duplicate effect or broken row is possible; regressions added.
+
+Still open after A2 (owner decisions or later stages, recorded in the parity matrix):
+
+- Native source-review UI, native exports, native consent/deletion (`marrow forget`), OS keychain
+  storage - Blood work for the native milestones.
+- The narrow `.Intent` race window (late caller may complete an in-flight approval and report
+  success; the hash-verified no-clobber publish keeps exactly one effect) - documented, not closed.
+- Human bilingual evaluation (gates LANG-01/XLAT-02/LIVE-02), DOC-02 corpus, LICENSE, shared rate
+  store, REL-01/REL-02, UX-02/UX-03 deep QA.

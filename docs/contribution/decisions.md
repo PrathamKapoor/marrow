@@ -273,3 +273,19 @@ Append-only. One entry per decision, chronological. Author label is the contribu
   fixed workflow.
 - **Rollback:** n/a.
 - **Affected paths:** `.github/workflows/ci.yml` (pkg fetch steps).
+## D-018 — A2 feature scope and honesty boundaries (A2)
+- **When:** 2026-12-31 10:45 IST
+- **Decision:** A2 delivered the web feature completions that could be regression-tested offline
+  (source review, semantic verification, export hardening, provenance, consent/deletion) plus the
+  native race fix. Deliberately NOT done: no vendoring into tracked code (the D-016 scratch vehicle
+  stays outside the repository); no fabricated document locations, confidence scores or accuracy
+  claims anywhere in the new surfaces; no automatic sending, payments, deletion of user files or
+  command execution; no native feature parity claims without compiled evidence; no live-provider
+  calls; no localization.
+- **Known honesty boundaries recorded:** a late caller in the narrow `.Intent` race window may
+  complete an in-flight approval and report success (safe: hash-verified no-clobber publish keeps
+  exactly one effect); consent is per-browser because the preview has no accounts; the preview's
+  deletion removes the in-memory queue entry only, stated as such; provenance names checks that
+  actually ran, never model accuracy.
+- **Rollback:** revert the listed commits individually.
+- **Affected paths:** `web/src/lib/{evidence,provenance,exports}.ts` + tests, `web/src/components/{Pane,Workspace,useMarrow}`, `src/executor.blood` + tests, docs.
