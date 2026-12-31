@@ -1,6 +1,6 @@
 # Marrow contribution — handoff
 
-Updated: 2026-12-31 10:50 IST · A2 complete at the review gate: web source review, semantic verification, export hardening, provenance, consent/deletion and the native race fix landed as nine individually scoped commits (49 tests green, native check zero errors, VM 30/30). Native feature parity and packaging remain for A3/A4.
+Updated: 2026-12-31 10:50 IST · A2 complete at the review gate: web source review, semantic verification, export hardening, provenance, consent/deletion and the native race fix landed as nine individually scoped commits (62 web tests green, native check zero errors, VM 30/30). Native feature parity and packaging remain for A3/A4.
 draft PR follow this checkpoint.
 
 1. **Mission + current milestone.** Independent contributor campaign to strengthen Marrow's trust,
