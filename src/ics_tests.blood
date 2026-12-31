@@ -17,7 +17,7 @@ test "a dated draft becomes all-day events with correct spans and no reminders" 
 }
 
 test "a draft with nothing dated makes no calendar at all" {
-    assert ics_for("Letter", "Dear landlord,\n\nPlease fix the tap.") == ""
+    assert ics_for("Letter", "Dear landlord,\n\nPlease fix the tap.", 0) == ""
 }
 
 test "a leap day spans into March" {
