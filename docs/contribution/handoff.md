@@ -1,7 +1,16 @@
 # Marrow contribution — handoff
 
-Updated: 2026-12-31 20:55 IST · Native serializers: ics + md + versioned JSON landed (check 0 errors; VM 140 picked/31 executed/31 passed/109 refused — json tests compiler-verified, CI-bound like the whole marrow batch). Next: .eml restart with VERIFIED APIs: std.enc.base64_encode_into(bytes: [u8], alphabet: std.enc.Base64, mut out: [u8]) -> u64 (out must be >= std.enc.base64_encoded_len(bytes.len, alphabet)); alphabet mode is .Standard (same call shape as std.enc.base64_decode_vec(..., .Standard) in bulbul.blood). Buffer allocation for out still needs a proven pattern (check how std writes temp buffers) — then eml.blood + tests, then source-review state, consent, credentials, budget. CSV + JSON + ics + md all compiler-verified.
-draft PR follow this checkpoint.
+Updated: 2026-12-31 22:35 IST · Native serializers: ics + md + versioned JSON + **.eml** landed
+(`blood check` 0 errors; VM 153 picked/39 executed/39 passed/114 refused — all 8 eml tests execute
+on the VM engine and pass; the 114 refused are the pre-existing marrow-batch host-effect tests,
+CI-bound). HEAD at the last update: 7e91b8d (test) on 57e2242 (serializer). VERIFIED buffer
+pattern for `out: [u8]` (probed natively, probe returned correct base64): `let need =
+std.enc.base64_encoded_len(raw.len(), .Standard); let buf = std.bytes.Bytes.zeroed(need); let
+wrote = std.enc.base64_encode_into(raw, .Standard, mut buf.slice_mut(0, need)); buf.truncate(wrote)`,
+then `std.text.from_utf8_lossy(buf.view_of())` — note `mut` is written at the CALL SITE. Next:
+A3 native work — source-review state machine, consent gate at the provider boundary,
+retention/deletion, credential-storage adapter (design-first), request-budget interface. draft PR
+follow this checkpoint.
 
 1. **Mission + current milestone.** Independent contributor campaign to strengthen Marrow's trust,
    evidence and approved-export story without changing its identity (Blood 0.0.20 native + Next.js
