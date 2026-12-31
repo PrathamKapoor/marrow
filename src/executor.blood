@@ -3,18 +3,24 @@
 namespace marrow
 
 /// Carries out a pending item and returns what changed. An approval that an earlier crash left
-/// open in the journal is finished instead, so a repeated call never writes twice.
+/// open in the journal is finished instead, so a repeated call never writes twice. When another
+/// worker is actively applying the same entry, the caller is late: the item is already approved
+/// and the outcome is that worker's to report.
 pub fn approve(id: i64, drafts_dir: str) -> FileOp needs { FsRead, FsWrite, Db } fails { AppError } {
     let open = Db.journal_open(id)?
     let .Some(entry) = open else {
         let item = Db.get_item(id)?
         return carry_out(item, planned_op(item, drafts_dir), .Approved)?
     }
+    if entry.state is .Applying { fail AppError.NotPending { id, status: Db.get_item(id)?.status } }
     // An approval is already under way: finish it and say what it did.
     let made: Result<(), AppError> = try make_effect(Db.get_item(entry.item_id)?, entry)
     match move made {
         .Ok(()) => {
-            Db.journal_mark(entry.id, .Applied, .None)?
+            // Another worker may have settled the same entry between our verified effect and this
+            // mark; the outcome on disk stands either way, so a settled row is not an error here.
+            let settled: Result<(), AppError> = try Db.journal_mark(entry.id, .Applied, .None)
+            if settled is .Err(_) { fail AppError.NotPending { id, status: Status.Approved } }
             entry.op.clone()
         }
         .Err(e) => {

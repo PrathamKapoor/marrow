@@ -148,6 +148,43 @@ test "an approval interrupted after its effect is recognized, never written twic
     }
 }
 
+test "a resume whose entry is being applied by another worker reports NotPending" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsReadLive("/Users/me"), FsWriteLive("/Users/me", "/data") } {
+            let id = queued("Note", Action.SaveDraft)?
+            let text = "# Note\n\nBody\n"
+            let dst = FileOp { op_type: "save_draft", src_path: "", dst_path: "/data/drafts/1-note.md" }
+            let made = Db.begin_approval(id, dst, .Approved, 0, std.enc.hex_32(std.hash.blake3(std.bytes.of_str(text))), text.len().to_i64())?
+            Db.journal_mark(made.id, .Applying, .None)?
+            let got: Result<FileOp, AppError> = try approve(id, "/data/drafts")
+            assert got.err() == .Some(AppError.NotPending { id, status: Status.Approved })
+            // The active worker owns the effect; the late caller writes nothing.
+            assert std.sys.Fs.exists(dst.dst_path)? == false
+            let still = Db.journal_open(id)?
+            assert still is .Some(_)
+        }
+    }
+}
+
+test "a resume whose entry was settled concurrently reports NotPending, not a broken row" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { DbLive("/data/marrow.db"), FsReadLive("/Users/me"), FsWriteLive("/Users/me", "/data") } {
+            let id = queued("Note", Action.SaveDraft)?
+            let text = "# Note\n\nBody\n"
+            let dst = FileOp { op_type: "save_draft", src_path: "", dst_path: "/data/drafts/1-note.md" }
+            let made = Db.begin_approval(id, dst, .Approved, 0, std.enc.hex_32(std.hash.blake3(std.bytes.of_str(text))), text.len().to_i64())?
+            // The effect lands exactly as approved (another worker's verified publish).
+            std.sys.Fs.make_dir_all("/data/drafts")?
+            std.sys.write_text(dst.dst_path, text)?
+            Db.journal_mark(made.id, .Applying, .None)?
+            Db.journal_mark(made.id, .Applied, .None)?
+            let got: Result<FileOp, AppError> = try approve(id, "/data/drafts")
+            assert got.err() == .Some(AppError.NotPending { id, status: Status.Approved })
+            assert std.sys.Fs.read_text(dst.dst_path)? == text
+        }
+    }
+}
+
 test "a destination held by something else stays untouched, pending and without an undo record" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         provide { DbLive("/data/marrow.db"), FsReadLive("/Users/me"), FsWriteLive("/Users/me", "/data") } {
