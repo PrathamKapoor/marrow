@@ -40,9 +40,34 @@ priv fn ics_escape(text: str) -> str {
     text.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
 }
 
+/// The RFC 5545 UTC date-time stamp for a Unix-seconds moment: `YYYYMMDDTHHMMSSZ`. Uses the same
+/// civil-from-days arithmetic as eml_date, so leap years and the 400-year era need no tables.
+priv fn ics_stamp(now_unix: u64) -> str {
+    let days = now_unix / 86_400
+    let secs = now_unix % 86_400
+    let z = days + 719_468
+    let era = z / 146_097
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = era * 400 + yoe + (if month <= 2 { 1 } else { 0 })
+    "${year}${two(month)}${two(day)}T${two(secs / 3_600)}${two((secs % 3_600) / 60)}${two(secs % 60)}Z"
+}
+
+/// A stable document identifier: the first 16 hex characters of blake3(title + body), so the same
+/// approved draft always produces the same UID, and different drafts produce different ones.
+priv fn doc_id(title: str, body: str) -> str {
+    let hash = std.enc.hex_32(std.hash.blake3(std.bytes.of_str("${title}\n${body}")))
+    hash[0..16].clone()
+}
+
 /// The whole approved draft as a VCALENDAR. `now_unix` is the DTSTAMP moment in Unix seconds.
 pub fn ics_for(title: str, body: str, now_unix: u64) -> str {
-    let stamp = "${now_unix}Z"
+    let stamp = ics_stamp(now_unix)
+    let doc = doc_id(title, body)
     let made: u64 = 0
     let out: str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Marrow//Draft//EN\r\nCALSCALE:GREGORIAN"
     for line in body.split("\n") {
@@ -54,7 +79,7 @@ pub fn ics_for(title: str, body: str, now_unix: u64) -> str {
         if key == 99_999_999 { continue }
         made = made + 1
         let escaped = ics_escape(text)
-        let event = "\r\nBEGIN:VEVENT\r\nUID:${key}-${made}@marrow.local\r\nDTSTAMP:${stamp}\r\nDTSTART;VALUE=DATE:${ics_day(key)}\r\nDTEND;VALUE=DATE:${ics_day(next_day(key))}\r\nSUMMARY:${escaped}\r\nEND:VEVENT"
+        let event = "\r\nBEGIN:VEVENT\r\nUID:${doc}-${key}-${made}@marrow.local\r\nDTSTAMP:${stamp}\r\nDTSTART;VALUE=DATE:${ics_day(key)}\r\nDTEND;VALUE=DATE:${ics_day(next_day(key))}\r\nSUMMARY:${escaped}\r\nEND:VEVENT"
         out = "${out}${event}"
     }
     if made == 0 { return "" }
