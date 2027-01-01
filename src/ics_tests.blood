@@ -20,6 +20,13 @@ test "a draft with nothing dated makes no calendar at all" {
     assert ics_for("Letter", "Dear landlord,\n\nPlease fix the tap.", 0) == ""
 }
 
+test "an uncertain or impossible date never becomes an event" {
+    // Ambiguous order, a missing year and an impossible day are all kept out of the calendar.
+    for body in ["1. 01/02/2027: Ambiguous", "1. 5 January: No year", "1. 30 February 2027: Impossible", "1. 29 February 2027: Not a leap year"] {
+        assert ics_for("T", body, 0) == ""
+    }
+}
+
 test "a leap day spans into March" {
     let made = ics_for("Leap", "1. 29/02/2028: One clear day", 0)
     assert made.contains("DTSTART;VALUE=DATE:20280229")

@@ -4,7 +4,7 @@ namespace marrow
 /// reader, so the checks assert the exact JSON shape an independent parser would see.
 test "actions carry their certain dates and escaping stays intact" {
     let made = json_for("Circular", "1. 15 January 2027: Pay \"rent\"\n2. 20 January 2027: Lift closed")
-    assert made.starts_with("{\"schema\":1,\"title\":\"Circular\",\"actions\":[")
+    assert made.starts_with("{\"schema\":2,\"title\":\"Circular\",\"actions\":[")
     assert made.contains("{\"date\":\"2027-01-15\",\"what\":\"15 January 2027: Pay \\\"rent\\\"\"}")
     assert made.contains("{\"date\":\"2027-01-20\",\"what\":\"20 January 2027: Lift closed\"}")
     assert made.ends_with("],\"notes\":[]}")
@@ -12,9 +12,23 @@ test "actions carry their certain dates and escaping stays intact" {
 
 test "a guessed date stays an action without a date, and notes ride along" {
     let made = json_for("Mix", "1. 01/02/2027: Ambiguous\n\nA plain note from the office")
-    assert made.contains("{\"what\":\"01/02/2027: Ambiguous\"}")
+    // An ambiguous order carries no date, and the refusal reason travels with the action.
+    assert made.contains("{\"what\":\"01/02/2027: Ambiguous\",\"date_note\":\"day and month could be in either order\"}")
     assert made.contains("\"notes\":[\"A plain note from the office\"]")
-    assert !made.contains("\"date\":\"2027-02-01\"")
+    assert !made.contains("\"date\":\"2027-02-01\"") && !made.contains("\"date\":\"2027-01-02\"")
+}
+
+test "an undated action carries no date field and no note" {
+    let made = json_for("Mix", "1. Pay the levy is not a date either")
+    assert made.contains("{\"what\":\"Pay the levy is not a date either\"}")
+    assert !made.contains("date_note")
+}
+
+test "a missing year and an impossible day are described, never given a date" {
+    let made = json_for("Mix", "1. 5 January: Pay\n2. 29 February 2027: Impossible")
+    assert made.contains("{\"what\":\"5 January: Pay\",\"date_note\":\"the year is not stated\"}")
+    assert made.contains("{\"what\":\"29 February 2027: Impossible\",\"date_note\":\"that is not a day on the calendar\"}")
+    assert !made.contains("\"date\":")
 }
 
 test "control characters are escaped per RFC 8259" {
@@ -25,4 +39,10 @@ test "control characters are escaped per RFC 8259" {
     assert made.contains("\\f")
     assert !made.contains("\u{0009}")
     assert !made.contains("\u{000D}")
+}
+
+test "Unicode is carried as UTF-8, not escaped into nonsense" {
+    let made = json_for("सूचना", "1. 15 January 2027: देखभाल शुल्क")
+    assert made.contains("\"title\":\"सूचना\"")
+    assert made.contains("देखभाल शुल्क")
 }

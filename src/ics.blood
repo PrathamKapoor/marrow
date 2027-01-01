@@ -1,15 +1,9 @@
 namespace marrow
 
 /// Calendar serialization for approved drafts: one all-day event per dated action line, no
-/// reminders, no invented locations. Date reading is the native date_order semantics, so a
+/// reminders, no invented locations. Date reading is the shared `date_read` certainty model, so a
 /// guessed or ambiguous date never becomes an event. Answers "" when the draft holds no dated
 /// action. Mirrors web/src/lib/exports.ts behavior.
-/// Zero-pads a two-digit calendar part.
-priv fn two(n: u64) -> str {
-    if n < 10 { return "0${n}" }
-    "${n}"
-}
-
 priv fn ics_day(key: u64) -> str {
     let year = key / 10_000
     let month = (key % 10_000) / 100
@@ -65,6 +59,8 @@ priv fn doc_id(title: str, body: str) -> str {
 }
 
 /// The whole approved draft as a VCALENDAR. `now_unix` is the DTSTAMP moment in Unix seconds.
+/// Only a date the source states certainly becomes an event, using the shared `date_read` model; an
+/// ambiguous or impossible date stays in the draft and in the checklist, never in a calendar.
 pub fn ics_for(title: str, body: str, now_unix: u64) -> str {
     let stamp = ics_stamp(now_unix)
     let doc = doc_id(title, body)
@@ -75,8 +71,9 @@ pub fn ics_for(title: str, body: str, now_unix: u64) -> str {
         let skip = marker_len(clean)
         if skip == 0 { continue }
         let text = clean[skip..clean.len()].clone()
-        let key = date_key(text)
-        if key == 99_999_999 { continue }
+        let read = read_date(text)
+        if !read_is_certain(read) { continue }
+        let key = read.key
         made = made + 1
         let escaped = ics_escape(text)
         let event = "\r\nBEGIN:VEVENT\r\nUID:${doc}-${key}-${made}@marrow.local\r\nDTSTAMP:${stamp}\r\nDTSTART;VALUE=DATE:${ics_day(key)}\r\nDTEND;VALUE=DATE:${ics_day(next_day(key))}\r\nSUMMARY:${escaped}\r\nEND:VEVENT"

@@ -32,29 +32,27 @@ priv fn json_hex_digit(n: u32) -> u8 {
     "0123456789abcdef".byte(n.to_u64())
 }
 
-priv fn json_date(key: u64) -> str {
-    let year = key / 10_000
-    let month = (key % 10_000) / 100
-    let day = key % 100
-    "${year}-${two(month)}-${two(day)}"
-}
-
-/// The whole approved draft as schema-version 1 JSON. `actions` carry certain dates; guessed and
-/// undated lines stay actions without a date, and every other non-empty line is a note.
+/// The whole approved draft as schema-version 2 JSON. `actions` carry a `date` only when the source
+/// states one certainly (the shared `date_read` model); an uncertain action keeps its words and
+/// says why in `date_note`, and an undated action carries no date at all. Every word the document
+/// wrote is preserved, so a reader can always check the export against the source.
 pub fn json_for(title: str, body: str) -> str {
     let made: u64 = 0
-    let out: str = "{\"schema\":1,\"title\":\"${json_str(title)}\",\"actions\":["
+    let out: str = "{\"schema\":2,\"title\":\"${json_str(title)}\",\"actions\":["
     for line in body.split("\n") {
         let clean = line.trim()
         if clean.is_empty() { continue }
         let skip = marker_len(clean)
         if skip == 0 { continue }
         let text = clean[skip..clean.len()].clone()
-        let key = date_key(text)
-        let entry = if key == 99_999_999 {
-            "{\"what\":\"${json_str(text)}\"}"
+        let read = read_date(text)
+        let what = json_str(text)
+        let entry = if read_is_certain(read) {
+            "{\"date\":\"${date_iso(read)}\",\"what\":\"${what}\"}"
+        } else if read.stance is .Plain {
+            "{\"what\":\"${what}\"}"
         } else {
-            "{\"date\":\"${json_date(key)}\",\"what\":\"${json_str(text)}\"}"
+            "{\"what\":\"${what}\",\"date_note\":\"${json_str(stance_note(read.stance))}\"}"
         }
         let comma = if made > 0 { "," } else { "" }
         out = "${out}${comma}${entry}"
