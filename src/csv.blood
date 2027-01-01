@@ -36,7 +36,7 @@ pub fn csv_for(body: str) -> str {
         let day = key % 100
         let date = "${year}-${two(month)}-${two(day)}"
         let what = csv_cell(text)
-        let comma = if rows > 0 { "\r\n" } else { "" }
+        let comma = "\r\n"
         out = "${out}${comma}${date},${what}"
         rows = rows + 1
     }
