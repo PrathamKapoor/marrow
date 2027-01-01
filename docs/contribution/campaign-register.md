@@ -36,7 +36,12 @@ Windows evidence.
 | UX-02a | `marrow review <id>`: CLI source review, offline and without consent | DONE | NATIVE-LINUX 217/217; exercised on seeded store | `8b7b08c` |
 | W07 | `marrow version`: app/platform/build identity, capabilities, offline | DONE | NATIVE-LINUX 217/217; run by hand with and without a key | `c6d3fe6` |
 | PROV-01 | Provenance in the JSON export: model, source presence, per-claim support counts | DONE | NATIVE-LINUX 223/223; artifact parsed by Python `json` | `9002c1f` |
-| §9.1 | Shared fixture corpus with human-reviewed expected values (12 invented documents) | DONE | NATIVE-LINUX 232/232 | `f1db8b2` |
+| §9.1 | Shared fixture corpus with human-reviewed expected values (12 invented documents) | DONE | NATIVE-LINUX 240/240 | `f1db8b2` |
+| W06a | Consent disclosure: what is sent, what stays, what revoking cannot undo | DONE | NATIVE-LINUX 235/235; run by hand | `279bf75` |
+| D-011 | Transport host allowlist tested; bad key never echoed | DONE | NATIVE-LINUX 238/238 | `7428a26` |
+| W06b | Budget accounting: each retried request charged once, refused one sends nothing | DONE | NATIVE-LINUX 240/240 | `79301bb` |
+| §9.1b | Independent parser verification of all 5 export formats through CLI | DONE | ARTIFACT-PARSE (Python stdlib) | `1095f6b` |
+| W05b | Web source-review shows amounts, references; JSON export carries provenance | DONE | web 67/67; tsc; build | `3ebc952` |
 | W01 | Bulk forgetting refuses unreadable recovery state; one transaction | DONE | NATIVE-LINUX 212/212 (was `292d3b8`) | `292d3b8` |
 | W02 | Approval binds the snapshot its export reproduces | DONE | NATIVE-LINUX (was `3d1a7d7`) | `3d1a7d7` |
 | W03 | Date certainty explicit; no guessed civil date in any export | DONE | NATIVE-LINUX (was `c54c5b9`) | `c54c5b9` |
