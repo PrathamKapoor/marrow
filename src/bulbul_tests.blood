@@ -3,7 +3,7 @@ namespace marrow
 
 /// The shape of a real reply, carrying a whole one-sample WAV: a fmt chunk (PCM, mono, 16 kHz,
 /// 16-bit) and a data chunk of one byte, whose declared sizes fit the bytes.
-priv const SPEECH_OK: str = r#"{"request_id":"r","audios":["UklGRiUAAABXQVZFZm10IAQAAAABAAEAgD4AAAB9AAACAAEAZGF0YQEAAAAA"]}"#
+priv const SPEECH_OK: str = r#"{"request_id":"r","audios":["UklGRiUAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQEAAAAA"]}"#
 
 priv fn speak_with(lang: str, status: u16, reply: str) -> (Result<Vec<u8>, AppError>, Vec<http.ClientRequest>) {
     provide { http.Client.Stub(http.ClientStubConfig.empty()), ConsentOn, LooseBudget } {
