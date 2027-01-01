@@ -246,7 +246,13 @@ pub fn review_text(id: i64, status: Status, title: str, body: str, extract: str)
         if action.dates.is_empty() {
             lines.push("  Date: none stated")
         } else {
-            lines.push("  Date: ${date_numbers(action.dates)}")
+            let seen: Vec<str> = []
+            for i in 0..action.dates.len() {
+                let iso = iso_of(action.dates[i])
+                let mark = if action.dates_verified[i] { "in source" } else { "not in source" }
+                seen.push("$iso ($mark)")
+            }
+            lines.push("  Date: ${std.text.join(seen, ", ")}")
         }
     }
     std.text.join(lines, "\n")
@@ -263,13 +269,16 @@ priv fn segment_numbers(segments: Vec<Segment>) -> str {
 /// Certain action dates as ISO civil dates. `evidence_for` keeps certain ones only.
 priv fn date_numbers(dates: Vec<u64>) -> str {
     let shown: Vec<str> = []
-    for key in dates {
-        let year = key / 10_000
-        let month = (key % 10_000) / 100
-        let day = key % 100
-        shown.push("${year}-${two(month)}-${two(day)}")
-    }
+    for key in dates { shown.push(iso_of(key)) }
     std.text.join(shown, ", ")
+}
+
+/// One date key as `YYYY-MM-DD`.
+priv fn iso_of(key: u64) -> str {
+    let year = key / 10_000
+    let month = (key % 10_000) / 100
+    let day = key % 100
+    "${year}-${two(month)}-${two(day)}"
 }
 
 /// Reads a draft aloud and returns when it has ended. It only listens: the language the draft is shown and

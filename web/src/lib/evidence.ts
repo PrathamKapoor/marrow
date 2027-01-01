@@ -38,6 +38,9 @@ export type ActionEvidence = {
   segments: Segment[];
   /** The dates the action names, as yyyymmdd, certain ones only. */
   dates: number[];
+  /** Which of the action's dates appear as certain dates in the source. A date the source
+      doesn't state is exactly the kind of mismatch this exists to catch. */
+  datesVerified: boolean[];
   /** Money amounts the action names, as written (never normalized). */
   amounts: string[];
   /** Which of the action's amounts appear verbatim in the extract. An amount the source
@@ -97,6 +100,8 @@ function identifiersIn(text: string): string[] {
     a draft can be wrong, and the reader sees that rather than a confident lie. */
 export function evidenceFor(draft: string, extract: string): ActionEvidence[] {
   const segments = sourceSegments(extract);
+  // Every certain date the source states, so a draft date can be checked against it.
+  const sourceDates = new Set(stated(extract).filter((s) => s.form === "clear").map((s) => s.key));
   const out: ActionEvidence[] = [];
   for (const line of proseLines(draft)) {
     if (line.kind !== "item") continue;
@@ -104,6 +109,7 @@ export function evidenceFor(draft: string, extract: string): ActionEvidence[] {
     const amountsVerified = amounts.map((a) => extract.includes(a));
     const identifiers = identifiersIn(line.text);
     const dates = [...new Set(stated(line.text).filter((s) => s.form === "clear").map((s) => s.key))];
+    const datesVerified = dates.map((d) => sourceDates.has(d));
     const ranked = segments
       .map((segment) => ({ segment, hits: overlap(line.text, segment.text) }))
       .filter((r) => r.hits >= 2)
@@ -112,8 +118,9 @@ export function evidenceFor(draft: string, extract: string): ActionEvidence[] {
     const supported = ranked.length > 0 || (dates.length > 0 && segments.some((s) => stated(s.text).some((d) => d.key === dates[0] && d.form === "clear")));
     const allAmountsOk = amounts.length === 0 || amountsVerified.every((ok) => ok);
     const allRefsOk = identifiers.every((id) => extract.includes(id));
-    const factsVerified = supported && allAmountsOk && allRefsOk;
-    out.push({ what: line.text, status: supported ? "relevant" : "unverified", factsVerified, segments: ranked.slice(0, 3), dates, amounts, amountsVerified, identifiers });
+    const allDatesOk = dates.length === 0 || datesVerified.every((ok) => ok);
+    const factsVerified = supported && allAmountsOk && allRefsOk && allDatesOk;
+    out.push({ what: line.text, status: supported ? "relevant" : "unverified", factsVerified, segments: ranked.slice(0, 3), dates, datesVerified, amounts, amountsVerified, identifiers });
   }
   return out;
 }

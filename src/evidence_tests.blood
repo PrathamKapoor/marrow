@@ -132,12 +132,44 @@ test "a relevant action with a changed identifier is relevant but not verified" 
     assert !made[0].facts_verified
 }
 
-test "a relevant action with a changed date is relevant but the date is uncertain" {
+test "a relevant action with a changed date is relevant but not facts_verified" {
     // The source says 15 January 2027; the draft says 25 January 2027.
     let made = evidence_for("1. 25 January 2027: Pay maintenance", EV_EXTRACT)
     assert made[0].relevant
     // The date 25 January 2027 does not appear in the source, so it is not verified.
     assert made[0].dates == [20270125]
+    assert made[0].dates_verified == [false]
+    // A mismatched date prevents a verified verdict — word overlap does not prove the date is right.
+    assert !made[0].facts_verified
+}
+
+test "a matching date is verified, and a mismatched one is not, in the same action" {
+    // The source states 15 January 2027 and 20 January 2027. The draft's first date matches
+    // and the second does not.
+    let made = evidence_for("1. 15 January 2027: Pay maintenance, then 25 January 2027: inspect", EV_EXTRACT)
+    assert made[0].relevant
+    assert made[0].dates.len() == 2
+    assert made[0].dates_verified[0] == true
+    assert made[0].dates_verified[1] == false
+    // One mismatched date makes the whole action unverified.
+    assert !made[0].facts_verified
+}
+
+test "an action whose every claim matches is facts_verified" {
+    let made = evidence_for("1. 15 January 2027: Pay maintenance of Rs. 6,200", EV_EXTRACT)
+    assert made[0].relevant
+    assert made[0].facts_verified
+    assert made[0].dates_verified == [true]
+    assert made[0].amounts_verified == [true]
+}
+
+test "an action with no date is not failed by the date check" {
+    // An action with no date, but whose amounts and words match, is still verified.
+    let made = evidence_for("1. Pay annual maintenance charges of Rs. 6,200", EV_EXTRACT)
+    assert made[0].relevant
+    assert made[0].dates.is_empty()
+    assert made[0].dates_verified.is_empty()
+    assert made[0].facts_verified
 }
 
 test "a contradiction between the draft and the source is shown, not hidden" {

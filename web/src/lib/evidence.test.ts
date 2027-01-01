@@ -106,3 +106,35 @@ test("an ambiguous date never claims support through a guess", () => {
   const made = evidenceFor("1. 01/02/2027: Something vague", "Nothing here mentions it.");
   assert.equal(made[0].status, "unverified");
 });
+
+test("a mismatched date prevents a facts_verified verdict", () => {
+  // The source says 15 January 2027; the draft says 25 January 2027.
+  const made = evidenceFor("1. 25 January 2027: Pay maintenance of Rs. 6,200", extract);
+  assert.equal(made[0].status, "relevant", "the words and amount match");
+  assert.deepEqual(made[0].datesVerified, [false], "25 January is not in the source");
+  assert.equal(made[0].factsVerified, false, "a mismatched date prevents verification");
+});
+
+test("a matching date is verified, a mismatched one is not, in the same action", () => {
+  const made = evidenceFor("1. 15 January 2027: Pay Rs. 6,200, then 25 January 2027: inspect", extract);
+  assert.equal(made[0].status, "relevant");
+  assert.equal(made[0].dates.length, 2);
+  assert.equal(made[0].datesVerified[0], true, "15 January is in the source");
+  assert.equal(made[0].datesVerified[1], false, "25 January is not in the source");
+  assert.equal(made[0].factsVerified, false, "one mismatched date prevents verification");
+});
+
+test("an action whose every claim matches is facts_verified", () => {
+  const made = evidenceFor("1. 15 January 2027: Pay maintenance of Rs. 6,200", extract);
+  assert.equal(made[0].status, "relevant");
+  assert.equal(made[0].factsVerified, true);
+  assert.deepEqual(made[0].datesVerified, [true]);
+  assert.deepEqual(made[0].amountsVerified, [true]);
+});
+
+test("an action with no date is not failed by the date check", () => {
+  const made = evidenceFor("1. Pay annual maintenance charges of Rs. 6,200", extract);
+  assert.equal(made[0].status, "relevant");
+  assert.equal(made[0].dates.length, 0);
+  assert.equal(made[0].factsVerified, true);
+});

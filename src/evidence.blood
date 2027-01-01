@@ -15,12 +15,17 @@ pub struct ActionEvidence {
     /// date appears in a supporting passage. This is passage relevance, not factual verification.
     pub relevant: bool,
     /// Whether every amount, identifier and certain date the action names appears verbatim in the
-    /// source. A relevant action with a wrong amount is not verified.
+    /// source. A relevant action with a wrong amount, a wrong date or a wrong reference is not
+    /// verified. A date "appears" when the source states the same day certainly — the system
+    /// checks that the date is in the source, not that it is semantically correct in context.
     pub facts_verified: bool,
     /// Source segments whose words overlap with this action, best first.
     pub segments: Vec<Segment>,
     /// The dates the action names, certain ones only, as yyyymmdd.
     pub dates: Vec<u64>,
+    /// Which of the action's dates appear as certain dates in the source. A date the source does
+    /// not state is exactly the kind of mismatch this must catch.
+    pub dates_verified: Vec<bool>,
     /// Money amounts the action names, as written (never normalized).
     pub amounts: Vec<str>,
     /// Which of the action's amounts appear verbatim in the extract. An amount the source
@@ -153,6 +158,8 @@ priv fn ev_is_stopword(word: str) -> bool {
 /// draft can be wrong, and the reader sees that rather than a confident lie.
 pub fn evidence_for(draft: str, extract: str) -> Vec<ActionEvidence> {
     let segments = source_segments(extract)
+    // Every certain date the source states, so a draft date can be checked against it.
+    let source_dates = dates_in(extract)
     let out: Vec<ActionEvidence> = []
     for line in draft.split("\n") {
         let clean = line.trim()
@@ -163,6 +170,10 @@ pub fn evidence_for(draft: str, extract: str) -> Vec<ActionEvidence> {
         for key in dates_in(what) {
             if !dates.contains(key) { dates.push(key) }
         }
+        let dates_verified: Vec<bool> = []
+        for key in dates {
+            dates_verified.push(source_dates.contains(key))
+        }
         let amounts = ev_amounts_in(what)
         let amounts_verified: Vec<bool> = []
         for amount in amounts {
@@ -172,18 +183,21 @@ pub fn evidence_for(draft: str, extract: str) -> Vec<ActionEvidence> {
         let dated = dates.len() > 0 && ev_dated_in_supporting(segments, dates[0], what)
         let ranked = ev_rank_segments(what, segments)
         let relevant = ranked.len() > 0 || dated
-        // Facts are verified only when every named amount and identifier appears verbatim. A
-        // relevant action with an invented amount is not verified — word overlap does not prove
-        // the money is right.
+        // Facts are verified only when every named amount, identifier and date appears in the
+        // source. A date "appears" when the source states the same day certainly — this checks
+        // that the date is in the source, not that it is semantically correct in context, which
+        // the system cannot determine. Word overlap alone never proves an entire obligation.
         let all_amounts_ok = amounts.is_empty() || amounts_verified.all { ok => ok }
         let all_refs_ok = identifiers.all { id => extract.contains(id) }
-        let facts_verified = relevant && all_amounts_ok && all_refs_ok
+        let all_dates_ok = dates.is_empty() || dates_verified.all { ok => ok }
+        let facts_verified = relevant && all_amounts_ok && all_refs_ok && all_dates_ok
         out.push(ActionEvidence {
             what,
             relevant,
             facts_verified,
             segments: ranked,
             dates,
+            dates_verified,
             amounts,
             amounts_verified,
             identifiers,
