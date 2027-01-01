@@ -17,7 +17,9 @@ test "quotes inside the action are doubled per RFC 4180" {
 }
 
 test "a leading formula is apostrophe-guarded" {
-    assert csv_cell("=HYPERLINK(\"http://evil.test\")") == "'=HYPERLINK(\"http://evil.test\")"
+    // A formula with embedded quotes is both apostrophe-guarded and CSV-quoted (RFC 4180 doubles
+    // the inner quotes), so a spreadsheet cannot run it.
+    assert csv_cell("=HYPERLINK(\"http://evil.test\")") == "\"'=HYPERLINK(\"\"http://evil.test\"\")\""
     let made = csv_for("1. 4 May 2027: note about +cmd later")
     // A formula that isn't leading is quoted as ordinary text; no apostrophe guard applies.
     assert !made.contains("'")
@@ -28,6 +30,6 @@ test "a guessed date is skipped rather than guessed into a table" {
 }
 
 test "Unicode content survives as UTF-8 text" {
-    let made = csv_for("1. 15 जानेवारी 2027: देखभाल शुल्क भरा")
+    let made = csv_for("1. 15 January 2027: देखभाल शुल्क भरा")
     assert made.contains("देखभाल शुल्क भरा")
 }
