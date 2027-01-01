@@ -196,7 +196,9 @@ pub fn reconcile() needs { FsRead, FsWrite, Db } fails { AppError } {
 }
 
 /// The exact words approving this item writes, in the language on screen when it was approved.
-priv fn draft_text(item: Item) -> str {
+/// Public because export must prove it reproduces the bytes the approval bound, and the binding is
+/// this function's output hashed.
+pub fn draft_text(item: Item) -> str {
     let (title, body) = match item.translation {
         .Some(t) => (t.title.clone(), t.body.clone())
         .None => (item.draft_title.clone(), item.draft_body.clone())

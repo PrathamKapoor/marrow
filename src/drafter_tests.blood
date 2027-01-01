@@ -28,6 +28,7 @@ priv layer DbStub: Db {
     fn journal_open(_item_id: i64) -> Option<JournalEntry> fails { AppError } { .None }
     fn journal_open_all() -> Vec<JournalEntry> fails { AppError } { [] }
     fn journal_moves(_item_id: i64) -> Vec<JournalEntry> fails { AppError } { [] }
+    fn journal_draft(_item_id: i64) -> Option<JournalEntry> fails { AppError } { .None }
     fn journal_mark(_journal_id: i64, _state: JournalState, _error: Option<str>) fails { AppError } {}
     fn begin_undo(id: i64, _op: FileOp) -> i64 fails { AppError } { fail AppError.NotFound { id } }
     fn cancel_undo(_undo_id: i64) fails { AppError } {}

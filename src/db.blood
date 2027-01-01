@@ -138,6 +138,10 @@ pub shareable service Db {
     fn journal_open(item_id: i64) -> Option<JournalEntry> fails { AppError };
     /// Every settled move for the item, oldest first, each carrying the identity it was approved with.
     fn journal_moves(item_id: i64) -> Vec<JournalEntry> fails { AppError };
+    /// The item's most recent `save_draft` journal entry in any state, which binds the exact bytes
+    /// its approval stands for. `None` for a store made before the journal existed, or for an item
+    /// that was never approved as a draft.
+    fn journal_draft(item_id: i64) -> Option<JournalEntry> fails { AppError };
     /// Every approval still in progress, oldest first, for startup reconciliation.
     fn journal_open_all() -> Vec<JournalEntry> fails { AppError };
     /// Moves an open journal entry to `state`, with `error` when it is `Failed`.
@@ -242,6 +246,7 @@ pub layer DbLive(path: str): Db needs { std.sys.Fs, std.sys.Clock } {
     fn cancel_approval(id: i64, undo_id: i64) fails { AppError } { cancel_approval_at(path, id, undo_id)? }
     fn journal_open(item_id: i64) -> Option<JournalEntry> fails { AppError } { journal_open_at(path, item_id)? }
     fn journal_moves(item_id: i64) -> Vec<JournalEntry> fails { AppError } { journal_moves_at(path, item_id)? }
+    fn journal_draft(item_id: i64) -> Option<JournalEntry> fails { AppError } { journal_draft_at(path, item_id)? }
     fn journal_open_all() -> Vec<JournalEntry> fails { AppError } { journal_open_all_at(path)? }
     fn journal_mark(journal_id: i64, state: JournalState, error: Option<str>) fails { AppError } { journal_mark_at(path, journal_id, state, error)? }
     fn undo_entries(item_id: i64) -> Vec<UndoEntry> fails { AppError } { undo_entries_at(path, item_id)? }
@@ -561,6 +566,13 @@ priv fn journal_moves_at(path: str, item_id: i64) -> Vec<JournalEntry> needs { s
     let out: Vec<JournalEntry> = []
     for i in 0..rows.len() { out.push(decode_journal(rows, i)?) }
     out
+}
+
+/// The item's most recent draft approval, in any state: it carries the hash of the exact bytes
+/// approving this item promised to write, which is what an export must reproduce.
+priv fn journal_draft_at(path: str, item_id: i64) -> Option<JournalEntry> needs { std.sys.Fs, std.sys.Clock } fails { AppError } {
+    let rows = query_at(path, "SELECT $JOURNAL_COLUMNS FROM journal WHERE item_id = ? AND op_type = 'save_draft' ORDER BY id DESC LIMIT 1", [.Int(item_id)])?
+    if rows.is_empty() { .None } else { .Some(decode_journal(rows, 0)?) }
 }
 
 /// Every open journal entry, oldest first, for the startup reconciliation.

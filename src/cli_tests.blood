@@ -158,33 +158,56 @@ test "run_capture returns 1 when its worker fails before or during the stream" {
 }
 
 test "export_words gives the shown words, and refuses what isn't an approved draft" {
-    // An approved draft without a translation exports its own words.
-    let (title, body) = export_words(draft_item(2, "Circular", "1. 3 May 2027: Pay", .Approved, .SaveDraft))?
-    assert title == "Circular" && body == "1. 3 May 2027: Pay"
-    // An approved draft shown in a translation exports the translation's words, not the draft's.
-    let translated = Item {
-        id: 2, source: .Capture, raw_input: "x", doc_extract: .None, source_path: .None,
-        draft_title: "Circular", draft_body: "1. 3 May 2027: Pay",
-        action: .SaveDraft, prism_route: .Review, prism_confidence: .None, status: .Approved, created_at: 0,
-        translation: .Some(Translation { lang: "hi-IN", title: "परिपत्रक", body: "1. 3 मई 2027: भुगतान" }),
+    // A store with no journal binding (an item never approved through it) exports on the status gate.
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, DbLive("/data/marrow.db") } {
+        // An approved draft without a translation exports its own words.
+        let (title, body) = export_words(draft_item(2, "Circular", "1. 3 May 2027: Pay", .Approved, .SaveDraft))?
+        assert title == "Circular" && body == "1. 3 May 2027: Pay"
+        // An approved draft shown in a translation exports the translation's words, not the draft's.
+        let translated = Item {
+            id: 2, source: .Capture, raw_input: "x", doc_extract: .None, source_path: .None,
+            draft_title: "Circular", draft_body: "1. 3 May 2027: Pay",
+            action: .SaveDraft, prism_route: .Review, prism_confidence: .None, status: .Approved, created_at: 0,
+            translation: .Some(Translation { lang: "hi-IN", title: "परिपत्रक", body: "1. 3 मई 2027: भुगतान" }),
+        }
+        let (t, b) = export_words(translated)?
+        assert t == "परिपत्रक" && b == "1. 3 मई 2027: भुगतान"
+        // A pending draft and an approved file move are both refused before any word is read.
+        let pending = draft_item(2, "T", "1. 3 May 2027: x", .Pending, .SaveDraft)
+        let refused_pending: Result<(str, str), AppError> = try export_words(pending)
+        assert refused_pending.err() == .Some(AppError.NotExportable { id: 2, detail: "only an approved draft can be exported" })
+        let moved = draft_item(3, "T", "", .Approved, .MoveFile { src: "/a", dst: "/b" })
+        let refused_move: Result<(str, str), AppError> = try export_words(moved)
+        assert refused_move.err() == .Some(AppError.NotExportable { id: 3, detail: "only an approved draft can be exported" })
     }
-    let (t, b) = export_words(translated)?
-    assert t == "परिपत्रक" && b == "1. 3 मई 2027: भुगतान"
-    // A pending draft and an approved file move are both refused before any word is read.
-    let pending = draft_item(2, "T", "1. 3 May 2027: x", .Pending, .SaveDraft)
-    let refused_pending: Result<(str, str), AppError> = try export_words(pending)
-    assert refused_pending.err() == .Some(AppError.NotExportable { id: 2, detail: "only an approved draft can be exported" })
-    let moved = draft_item(3, "T", "", .Approved, .MoveFile { src: "/a", dst: "/b" })
-    let refused_move: Result<(str, str), AppError> = try export_words(moved)
-    assert refused_move.err() == .Some(AppError.NotExportable { id: 3, detail: "only an approved draft can be exported" })
 }
 
 test "export_text routes each format to its serializer with the shown words" {
-    let title = "Circular"
-    let body = "1. 3 May 2027: Pay maintenance"
-    assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Eml, 0)? == eml_for("Circular", "1. 3 May 2027: Pay maintenance", 0)
-    assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Ics, 0)? == ics_for("Circular", "1. 3 May 2027: Pay maintenance", 0)
-    assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Csv, 0)? == csv_for("1. 3 May 2027: Pay maintenance")
-    assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Json, 0)? == json_for("Circular", "1. 3 May 2027: Pay maintenance")
-    assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Md, 0)? == md_for("Circular", "1. 3 May 2027: Pay maintenance")
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, DbLive("/data/marrow.db") } {
+        let title = "Circular"
+        let body = "1. 3 May 2027: Pay maintenance"
+        assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Eml, 0)? == eml_for("Circular", "1. 3 May 2027: Pay maintenance", 0)
+        assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Ics, 0)? == ics_for("Circular", "1. 3 May 2027: Pay maintenance", 0)
+        assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Csv, 0)? == csv_for("1. 3 May 2027: Pay maintenance")
+        assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Json, 0)? == json_for("Circular", "1. 3 May 2027: Pay maintenance")
+        assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Md, 0)? == md_for("Circular", "1. 3 May 2027: Pay maintenance")
+    }
+}
+
+test "export refuses words that no longer match the snapshot the approval bound" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, DbLive("/data/marrow.db") } {
+        std.sys.Fs.make_dir_all("/data")?
+        let id = Db.insert_item(NewItem { source: .Capture, raw_input: "x", doc_extract: .None, source_path: .None, draft_title: "Circular", draft_body: "1. 3 May 2027: Pay", action: .SaveDraft })?
+        let dst = FileOp { op_type: "save_draft", src_path: "", dst_path: "/data/drafts/1-circular.md" }
+        let bound = draft_text(Db.get_item(id)?)
+        let _ = Db.begin_approval(id, dst, .Approved, 0, std.enc.hex_32(std.hash.blake3(std.bytes.of_str(bound))), bound.len().to_i64())?
+        // The words the approval bound still export.
+        let (title, body) = export_words(Db.get_item(id)?)?
+        assert title == "Circular" && body == "1. 3 May 2027: Pay"
+        // A row that no longer reproduces the bound bytes is refused even though it says approved.
+        let tampered = Item { revision: 0, ..Db.get_item(id)? }
+        let edited = Item { draft_body: "1. 3 May 2027: Pay 9000", ..tampered }
+        let refused: Result<(str, str), AppError> = try export_words(edited)
+        assert refused.err() == .Some(AppError.Stale { id })
+    }
 }

@@ -290,12 +290,20 @@ pub fn run_forget_all(data_dir: str, confirmed: bool) -> u8 needs { Db, std.sys.
 
 /// The shown title and body an approved draft exports, or why it can't be. Only an approved
 /// `SaveDraft` can be exported: the words are the immutable snapshot the approval bound to, so a
-/// pending, skipped or undone draft, or a file move, has nothing to export. The shown language's
-/// title and body are returned — the same content `approve` writes — so what is exported is
-/// exactly what was approved. Pure: no serializer, no date reading, no host effect.
-pub fn export_words(item: Item) -> (str, str) fails { AppError } {
+/// pending, skipped or undone draft, or a file move, has nothing to export.
+///
+/// "The snapshot the approval bound to" is checked, not assumed: approving wrote a journal intent
+/// whose `content_hash` is the hash of `draft_text` — the shown title and body exactly as approve
+/// renders them. This function rebuilds that text from the item it just read and refuses unless the
+/// hash still matches, so an edit that reached the store without going through the revision
+/// counter cannot silently change what a reader exports as approved. A store made before the
+/// journal has no binding to check; there the status gate is all there is.
+pub fn export_words(item: Item) -> (str, str) needs { Db } fails { AppError } {
     if !(item.action is .SaveDraft) || !(item.status is .Approved) {
         fail AppError.NotExportable { id: item.id, detail: "only an approved draft can be exported" }
+    }
+    if !bound_to_approval(item)? {
+        fail AppError.Stale { id: item.id }
     }
     match item.translation {
         .Some(t) => (t.title.clone(), t.body.clone())
@@ -303,10 +311,16 @@ pub fn export_words(item: Item) -> (str, str) fails { AppError } {
     }
 }
 
+/// Whether this item's shown words are still the ones its approval bound. See `export_words`.
+priv fn bound_to_approval(item: Item) -> bool needs { Db } fails { AppError } {
+    let .Some(entry) = Db.journal_draft(item.id)? else { return true }
+    std.enc.hex_32(std.hash.blake3(std.bytes.of_str(draft_text(item)))) == entry.content_hash
+}
+
 /// The approved draft as the chosen format's text. `export_words` gates and picks the shown words;
 /// this only dispatches to the serializer, so the routing is one line per format. Mirrors
 /// web/src/lib/exports.ts.
-pub fn export_text(item: Item, format: ExportFormat, now_unix: u64) -> str fails { AppError } {
+pub fn export_text(item: Item, format: ExportFormat, now_unix: u64) -> str needs { Db } fails { AppError } {
     let (title, body) = export_words(item)?
     match format {
         .Eml => eml_for(title, body, now_unix)
