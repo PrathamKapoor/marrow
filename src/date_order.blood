@@ -81,7 +81,9 @@ priv fn sentences(document: str) -> Vec<str> {
 /// Every certain date in `text` as yyyymmdd, in reading order. A range counts as its first day, and
 /// only readings the source states certainly count — the same rule the exports use, so a list never
 /// gains a date the calendar would refuse.
-priv fn dates_in(text: str) -> Vec<u64> {
+/// Every certain date `text` states, in reading order. Shared with the trust corpus, which checks
+/// a whole document against the dates a person read out of it.
+pub fn dates_in(text: str) -> Vec<u64> {
     let words = words_of(text)
     let dates: Vec<u64> = []
     for i in 0..words.len() {
