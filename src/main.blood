@@ -96,6 +96,7 @@ pub fn main() -> u8 {
                 .List => provide { FsReadLive(home), FsWriteLive(home, data_dir) } { run_list() }
                 .Undo { id } => provide { FsReadLive(home), FsWriteLive(home, data_dir) } { run_undo(id) }
                 .Approve { id } => provide { FsReadLive(home), FsWriteLive(home, data_dir) } { run_approve(id, std.path.join(data_dir, "drafts")) }
+                .Review { id } => run_review(id)
                 .Skip { id } => run_skip(id)
                 .Forget { id } => run_forget(id)
                 .Agree => run_agree(data_dir)

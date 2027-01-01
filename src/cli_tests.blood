@@ -251,3 +251,68 @@ test "an item that cannot be exported at all fails with its own status" {
         assert std.sys.Stdio.Capture.stderr_text()?.contains("NotExportable")
     }
 }
+
+test "parse_command accepts review, and refuses it without a usable id" {
+    assert parse_command(["review", "7"]) == .Some(Command.Review { id: 7 })
+    assert parse_command(["review"]) is .None && parse_command(["review", "0"]) is .None
+    assert parse_command(["review", "x"]) is .None && parse_command(["review", "7", "extra"]) is .None
+}
+
+test "the review names what the source covers, and flags what it does not" {
+    let extract = "Housing society notice\n\nMaintenance of Rs. 6,200 is due by 15 January 2027. Pay to A/c 4471.\n\nReturn Form B to the office by 31 January 2027."
+    let draft = "1. 15 January 2027: Pay maintenance of Rs. 6,200 to A/c 4471\n2. 31 January 2027: Return Form C\n3. 20 February 2027: Pay Rs. 9,900 for repairs"
+    let shown = review_text(4, .Pending, "  Notice  ", draft, extract)
+    // The header names the item, shows the real status enum, and trims the title once.
+    assert shown.starts_with("#4 [Status.Pending] Notice")
+    // The extract is described honestly: paragraph positions, not pages, and not exhaustive.
+    assert shown.contains("positions in the extracted text, not page numbers")
+    assert shown.contains("may be partial")
+    // The supported action is marked supported and points at paragraph numbers. The list marker
+    // is the draft's structure, not the action's words, so the review shows the action itself.
+    assert shown.contains("- 15 January 2027: Pay maintenance of Rs. 6,200 to A/c 4471")
+    assert shown.contains("Support: the source covers this.")
+    assert shown.contains("Rs. 6,200 (in source)")
+    assert shown.contains("A/c 4471 (in source)")
+    // A reference the source does not contain is called out rather than trusted.
+    assert shown.contains("Form C (not in source)")
+    // An amount the source never states is the invented detail this must catch.
+    assert shown.contains("Rs. 9,900 (not in source)")
+    assert shown.contains("not found in the source")
+}
+
+test "a draft with no source document says so instead of faking agreement" {
+    let shown = review_text(9, .Pending, "Note", "1. Pay the levy", "")
+    assert shown.contains("No source document was kept")
+    assert shown.contains("the model's own words")
+    // No paragraph count, no support verdict: there is nothing to compare against.
+    assert !shown.contains("Support:")
+}
+
+test "a draft with no action lines is not presented as verified" {
+    let shown = review_text(2, .Pending, "Letter", "Dear Secretary, thank you.", "Some source text about a notice.")
+    assert shown.contains("no action lines to check")
+    assert !shown.contains("Support: the source covers this.")
+}
+
+test "certain dates only, so the review never shows a guessed one" {
+    let shown = review_text(3, .Pending, "T", "1. 01/02/2027: Pay\n2. 15 January 2027: Pay", "Notice dated 15 January 2027 about payment.")
+    // The ambiguous line gets no invented ISO date.
+    assert !shown.contains("2027-02-01") && !shown.contains("2027-01-02")
+    // The certain one is shown as a civil date.
+    assert shown.contains("2027-01-15")
+}
+
+test "the review reads a real stored extract back to the reader" {
+    let extract = "Gulmohar Court Residents' Society\n\nThere will be no water supply on 16 January 2027 from 9:00 am to 5:00 pm.\n\n20 January 2027: last day to pay the maintenance of Rs 7,500, by UPI or by cheque."
+    let draft = "1. 16 January 2027: no water supply from 9:00 am to 5:00 pm\n2. 20 January 2027: last day to pay the maintenance of Rs 7,500, by UPI"
+    let shown = review_text(7, .Pending, "Circular", draft, extract)
+    // Both actions are sourced, and the reader is told which paragraphs.
+    assert shown.contains("Read against 3 paragraph(s) of the source.")
+    assert shown.contains("See paragraph(s) 2")
+    assert shown.contains("Rs 7,500 (in source)")
+    // Prose around a keyword never comes back as a reference.
+    assert !shown.contains("References: nough")
+    assert !shown.contains("References: ide")
+    // The date is shown only because it is certain.
+    assert shown.contains("Date: 2027-01-20")
+}

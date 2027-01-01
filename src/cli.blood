@@ -1,7 +1,7 @@
 /// Command-line parsing, kept apart from `main` so it can be tested without a host.
 namespace marrow
 
-pub const USAGE: str = "usage: marrow [ui] | capture [--file <path>] \"<prompt>\" | speak <id> [--lang <code>] | pulse --dir <path> | list | approve <id> | skip <id> | undo <id> | forget <id> | forget all [--yes] | agree | revoke | export <id> eml|ics|csv|json|md"
+pub const USAGE: str = "usage: marrow [ui] | capture [--file <path>] \"<prompt>\" | speak <id> [--lang <code>] | pulse --dir <path> | list | review <id> | approve <id> | skip <id> | undo <id> | forget <id> | forget all [--yes] | agree | revoke | export <id> eml|ics|csv|json|md"
 
 /// The export command produced no artifact because the approved draft has nothing for that format
 /// (an empty calendar or table). Distinct from `1`, which means the item could not be exported at
@@ -18,6 +18,8 @@ pub enum Command {
     Ui,
     Capture { prompt: str, file: Option<str> },
     List,
+    /// Shows what the captured source supports about one draft, offline and without consent.
+    Review { id: i64 },
     Approve { id: i64 },
     Skip { id: i64 },
     Undo { id: i64 },
@@ -44,6 +46,7 @@ pub enum Command {
 pub fn parse_command(args: [str]) -> Option<Command> {
     if args.is_empty() || (args.len() == 1 && args[0] == "ui") { return .Some(Command.Ui) }
     if args.len() == 1 && args[0] == "list" { return .Some(Command.List) }
+    if args.len() == 2 && args[0] == "review" { return parse_id(args[1]).map { move id => Command.Review { id } } }
     if args.len() == 1 && args[0] == "agree" { return .Some(Command.Agree) }
     if args.len() == 1 && args[0] == "revoke" { return .Some(Command.Revoke) }
     if args.len() == 2 && args[0] == "forget" && args[1] == "all" { return .Some(Command.ForgetAll { confirmed: false }) }
@@ -152,6 +155,102 @@ pub fn run_approve(id: i64, drafts_dir: str) -> u8 needs { FsRead, FsWrite, Db, 
         say("Approved #$id: ${op.dst_path}\n")?
         0
     } catch { e => report(std.text.show(e)) }
+}
+
+/// Shows what the captured source supports about one queued draft, so a reader can check the
+/// obligations before approving them. Pure reporting: it reads the store and prints, holding no
+/// transport, so it works offline, without consent and without a key — checking a draft against
+/// its own document must never cost a provider request.
+///
+/// The point of the output is to make the uncertain parts impossible to miss. Each action line is
+/// listed with what the extract holds for it: whether its words are covered, the source paragraph
+/// numbers that cover them, whether each amount appears verbatim, and whether its date is certain.
+/// A detail the source does not contain is marked `not in source`, because an invented amount or
+/// reference number is exactly the failure this exists to catch. Nothing here claims that a word
+/// overlap proves a claim: matching words show where to look, and the reader still decides.
+pub fn run_review(id: i64) -> u8 needs { Db, std.sys.Stdio } {
+    try {
+        let item = Db.get_item(id)?
+        let extract = match item.doc_extract {
+            .Some(text) => text.clone()
+            .None => ""
+        }
+        let (title, body) = shown_words(item)
+        say("${review_text(id, item.status, title, body, extract)}\n")?
+        0
+    } catch { e => report(std.text.show(e)) }
+}
+
+/// The source review for one item, as text. Kept separate from `run_review` so the presentation is
+/// testable without a store. Answers an honest explanation when there is no extract at all: a
+/// draft captured from a typed prompt has no document behind it, and the reader should be told
+/// that rather than shown an empty review that looks like agreement.
+pub fn review_text(id: i64, status: Status, title: str, body: str, extract: str) -> str {
+    let lines: Vec<str> = []
+    lines.push("#${id} [${std.text.show(status)}] ${title.trim()}")
+    if extract.trim().is_empty() {
+        lines.push("No source document was kept for this item, so nothing can be checked against one. The draft below is the model's own words.")
+        lines.push("")
+        lines.push(body.trim())
+        return std.text.join(lines, "\n")
+    }
+    let segments = source_segments(extract)
+    let found = evidence_for(body, extract)
+    lines.push("Read against ${segments.len()} paragraph(s) of the source. Paragraph numbers are positions in the extracted text, not page numbers, and the extract may be partial.")
+    if found.is_empty() {
+        lines.push("This draft has no action lines to check.")
+    }
+    for action in found {
+        lines.push("")
+        lines.push("- ${action.what}")
+        if action.supported {
+            lines.push("  Support: the source covers this. See paragraph(s) ${segment_numbers(action.segments)}.")
+        } else {
+            lines.push("  Support: not found in the source. Check this against the document before approving.")
+        }
+        if !action.amounts.is_empty() {
+            let seen: Vec<str> = []
+            for i in 0..action.amounts.len() {
+                let mark = if action.amounts_verified[i] { "in source" } else { "not in source" }
+                seen.push("${action.amounts[i]} ($mark)")
+            }
+            lines.push("  Amounts: ${std.text.join(seen, ", ")}")
+        }
+        if !action.identifiers.is_empty() {
+            let seen: Vec<str> = []
+            for identifier in action.identifiers {
+                let mark = if extract.contains(identifier) { "in source" } else { "not in source" }
+                seen.push("${identifier} ($mark)")
+            }
+            lines.push("  References: ${std.text.join(seen, ", ")}")
+        }
+        if action.dates.is_empty() {
+            lines.push("  Date: none stated")
+        } else {
+            lines.push("  Date: ${date_numbers(action.dates)}")
+        }
+    }
+    std.text.join(lines, "\n")
+}
+
+/// The paragraph numbers of the supporting segments, as `1` or `1, 4`.
+priv fn segment_numbers(segments: Vec<Segment>) -> str {
+    let shown: Vec<str> = []
+    for segment in segments { shown.push("${segment.index + 1}") }
+    if shown.is_empty() { return "none" }
+    std.text.join(shown, ", ")
+}
+
+/// Certain action dates as ISO civil dates. `evidence_for` keeps certain ones only.
+priv fn date_numbers(dates: Vec<u64>) -> str {
+    let shown: Vec<str> = []
+    for key in dates {
+        let year = key / 10_000
+        let month = (key % 10_000) / 100
+        let day = key % 100
+        shown.push("${year}-${two(month)}-${two(day)}")
+    }
+    std.text.join(shown, ", ")
 }
 
 /// Reads a draft aloud and returns when it has ended. It only listens: the language the draft is shown and
