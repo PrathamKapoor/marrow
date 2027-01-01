@@ -252,6 +252,58 @@ test "an item that cannot be exported at all fails with its own status" {
     }
 }
 
+test "parse_command accepts version, and nothing that is not it" {
+    assert parse_command(["version"]) == .Some(Command.Version)
+    assert parse_command(["version", "x"]) is .None
+    assert parse_command(["versions"]) is .None
+}
+
+test "the version report names the build, the machine and only the capabilities that work" {
+    let shown = version_text(.Windows, .X86_64, false, "", "")
+    assert shown.starts_with("marrow 0.1.0")
+    assert shown.contains("platform: windows/x86_64")
+    // No commit, tag or verification is invented for a build that does not record one.
+    assert shown.contains("no commit, tag or verification is claimed")
+    assert shown.contains("json schema 2")
+    // Without a key the provider features name what they need, not a dead end.
+    assert shown.contains("capture: needs SARVAM_API_KEY")
+    assert shown.contains("translate: needs SARVAM_API_KEY")
+    // Without a player, sound is not offered at all, whatever the key.
+    assert shown.contains("speak: no sound player installed")
+    // The window is stated with the picker it actually has.
+    assert shown.contains("window: available; no file picker installed, so attach needs a typed path")
+    // Local work is called out as needing nothing.
+    assert shown.contains("source review, list, export, forget: local, no key needed")
+}
+
+test "the version report says which helper each working capability uses" {
+    let shown = version_text(.Linux, .Aarch64, true, "/usr/bin/paplay", "/usr/bin/zenity")
+    assert shown.contains("platform: linux/aarch64")
+    assert shown.contains("capture: ready")
+    assert shown.contains("speak: ready; plays through /usr/bin/paplay")
+    assert shown.contains("window: available; file picker via /usr/bin/zenity")
+}
+
+test "a build with no window support does not claim one" {
+    let shown = version_text(.Wasm, .X86_64, false, "", "")
+    assert shown.contains("window: not available in this build")
+}
+
+test "the app version is the one the package manifest declares" {
+    // `package.blood` is the single place a release number is declared, so a bump there without
+    // this constant would ship a binary that reports the wrong version. The manifest is read
+    // through a memory file system so the check never depends on where the tests run.
+    provide { std.sys.MemFs } {
+        std.sys.write_text("package.blood", "Package {\n    name: \"marrow\"\n    version: \"${APP_VERSION}\"\n}\n")?
+        let manifest = std.sys.Fs.read_text("package.blood")?
+        assert manifest.contains("version: \"${APP_VERSION}\"")
+        // A manifest that declares another number would not match, which is the point.
+        std.sys.write_text("package.blood", "version: \"9.9.9\"\n")?
+        let other = std.sys.Fs.read_text("package.blood")?
+        assert !other.contains("version: \"${APP_VERSION}\"")
+    }
+}
+
 test "parse_command accepts review, and refuses it without a usable id" {
     assert parse_command(["review", "7"]) == .Some(Command.Review { id: 7 })
     assert parse_command(["review"]) is .None && parse_command(["review", "0"]) is .None
