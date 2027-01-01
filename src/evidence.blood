@@ -28,11 +28,20 @@ pub struct ActionEvidence {
 /// The extracted text as paragraph segments, in reading order, without invented pages. A table
 /// row ends a paragraph the way the web reader sees it; tags become one space; runs of spaces
 /// fold to one.
+///
+/// Blank lines separate paragraphs when the extract has them. An extract with no blank line at
+/// all — a PDF page read line by line — would otherwise be a single segment, and against one
+/// segment "the source covers this" means almost nothing: any two shared words anywhere in the
+/// document read as coverage, and a date from the top of the page can vouch for a line at the
+/// bottom. Each line then counts as a passage of its own. Splitting a soft-wrapped sentence
+/// makes support stricter, never looser, which is the safe direction for a reader checking
+/// whether a draft is true.
 pub fn source_segments(extract: str) -> Vec<Segment> {
     let rows = extract.replace("</tr>", "\n\n")
+    let blocks = if rows.contains("\n\n") { rows.split("\n\n") } else { rows.split("\n") }
     let out: Vec<Segment> = []
     let index: u64 = 0
-    for block in rows.split("\n\n") {
+    for block in blocks {
         let flat = block.replace("\n", " ")
         let no_tags = ev_strip_tags(flat)
         let text = ev_fold_spaces(no_tags).trim()
@@ -275,7 +284,9 @@ priv fn ev_amount_at(chars: Vec<std.text.Char>, at: u64) -> Option<u64> {
     .Some(end)
 }
 
-/// Every money amount in `text`, as written, each once, in reading order.
+/// Every money amount in `text`, as written, each once, in reading order. The trailing comma of
+/// `Rs 7,500, by UPI` belongs to the sentence, not the number, so it comes off; a comma inside
+/// the digits (`1,870`) is followed by another digit and stays.
 priv fn ev_amounts_in(text: str) -> Vec<str> {
     let chars = ev_scalars_of(text)
     let out: Vec<str> = []
@@ -285,16 +296,28 @@ priv fn ev_amounts_in(text: str) -> Vec<str> {
             at += 1
             continue
         }
-        let made = ev_scalars_text(chars, at, end).trim()
+        let made = ev_trim_amount(ev_scalars_text(chars, at, end))
         if !out.contains(made) { out.push(made) }
         at = end
     }
     out
 }
 
+/// `found` without a trailing comma or full stop, which belong to the sentence around the money.
+priv fn ev_trim_amount(found: str) -> str {
+    let out = found.trim()
+    while out.ends_with(",") || out.ends_with(".") {
+        out = out[0..out.len() - 1].clone().trim()
+    }
+    out
+}
+
 /// One identifier at `at`, as the web's identifier regex reads it: a keyword such as `Form` or
-/// `A/c`, one space, then a short reference run. Answers where the match ends, or nothing.
+/// `A/c`, one space, then a short reference run. The keyword must start a word — unchecked,
+/// `no` matched inside "enough" and `id` inside "outside", and the review printed those
+/// fragments as references the source supposedly holds. Answers where the match ends, or nothing.
 priv fn ev_identifier_at(chars: Vec<std.text.Char>, at: u64) -> Option<u64> {
+    if at > 0 && ev_is_keyword_char(ev_lowered(chars[at - 1])) { return .None }
     for keyword in ["form", "a/c", "account", "id", "receipt", "ref.", "ref", "no.", "no"] {
         let .Some(after_key) = ev_word_at(chars, at, keyword) else { continue }
         let after_space = ev_skip_one_space(chars, after_key)
@@ -312,8 +335,39 @@ priv fn ev_identifier_at(chars: Vec<std.text.Char>, at: u64) -> Option<u64> {
     .None
 }
 
+/// Whether the payload of a candidate reads as a reference rather than as the next word: a real
+/// one carries a number (`4471`, `2027/118`, `88231`) or is a single letter (`Form B`), while
+/// "form to the office" is neither. A longer alphabetic name is left out rather than guessed at.
+priv fn ev_looks_like_reference(matched: str) -> bool {
+    // The candidate is `keyword`, at most one space, then a run of payload characters, so
+    // dropping everything up to the last space leaves that run.
+    let run = matched.trim()
+    while run.ends_with(".") || run.ends_with(",") {
+        run = run[0..run.len() - 1].clone().trim()
+    }
+    let last_space: Option<u64> = .None
+    let at: u64 = 0
+    for c in run.chars() {
+        if c == 32 { last_space = .Some(at) }
+        at += 1
+    }
+    if last_space is .Some(space) { run = run[space + 1..run.len()].clone() }
+    if run.len() == 1 { return true }
+    for c in run.chars() {
+        let n: u32 = c
+        if n >= 48 && n <= 57 { return true }
+    }
+    false
+}
+
 priv fn ev_lowered(c: u32) -> u32 {
     if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+/// Whether `c` is part of a word that could hold a keyword: `enough` ends in one, and so does a
+/// reference run, so a keyword there is inside another word rather than standing on its own.
+priv fn ev_is_keyword_char(c: u32) -> bool {
+    (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 47
 }
 
 priv fn ev_is_payload_char(c: u32) -> bool {
@@ -321,7 +375,7 @@ priv fn ev_is_payload_char(c: u32) -> bool {
 }
 
 /// Every identifier in `text`, as written with one trailing `.` or `,` taken off, each once,
-/// in reading order.
+/// in reading order, with no prose fragments.
 priv fn ev_identifiers_in(text: str) -> Vec<str> {
     let chars = ev_scalars_of(text)
     let out: Vec<str> = []
@@ -334,7 +388,7 @@ priv fn ev_identifiers_in(text: str) -> Vec<str> {
         let made = ev_scalars_text(chars, at, end)
         let cut = if made.ends_with(".") || made.ends_with(",") { made.len() - 1 } else { made.len() }
         let keep = made[0..cut].clone().trim()
-        if !out.contains(keep) { out.push(keep) }
+        if ev_looks_like_reference(keep) && !out.contains(keep) { out.push(keep) }
         at = end
     }
     out

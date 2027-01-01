@@ -52,6 +52,29 @@ test "form and reference identifiers are carried for the reader" {
     assert form && account
 }
 
+test "a keyword inside an ordinary word is not read as a reference" {
+    // "enough" holds "no", "outside" holds "id", and "the proxy form to" is prose. Printing them
+    // as references would dress a fragment up as a fact the source supports.
+    let extract = "15 January 2027: store enough water in the evening for the next day.\n\n29 January 2027: give a signed proxy form to the office."
+    let draft = "1. 15 January 2027: store enough water in the evening for the next day\n2. 29 January 2027: give a signed proxy form to the office"
+    let made = evidence_for(draft, extract)
+    assert made.len() == 2
+    assert made[0].identifiers.is_empty()
+    assert made[1].identifiers.is_empty()
+}
+
+test "a reference the source does not hold is still reported, so the check stays meaningful" {
+    let made = evidence_for("1. 31 January 2027: Submit Form C", EV_EXTRACT)
+    let form = made[0].identifiers.any { i => i.starts_with("Form C") }
+    assert form
+}
+
+test "an amount does not swallow the comma that ends its clause" {
+    let made = evidence_for("1. 20 January 2027: pay maintenance of Rs 7,500, by UPI", "Pay Rs 7,500 by UPI.")
+    assert made[0].amounts == ["Rs 7,500"]
+    assert made[0].amounts_verified == [true]
+}
+
 test "a Marathi action is supported by its Marathi source words" {
     let src = "देखभाल शुल्क ६,२०० रुपये १५ जानेवारी २०२७ रोजी आत असावे."
     let made = evidence_for("1. 15 जानेवारी 2027: देखभाल शुल्क भरा", src)

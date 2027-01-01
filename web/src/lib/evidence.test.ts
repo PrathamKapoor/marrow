@@ -33,11 +33,52 @@ test("form and reference identifiers are carried for the reader", () => {
   assert.ok(made[0].identifiers.some((i) => i.includes("4471")));
 });
 
+test("a keyword inside an ordinary word is not read as a reference", () => {
+  // "enough" holds "no", "outside" holds "id", and "the proxy form to" is prose. Printing them
+  // as references would dress a fragment up as a fact the source supports.
+  const made = evidenceFor(
+    "1. 15 January 2027: store enough water in the evening for the next day\n2. 29 January 2027: give a signed proxy form to the office",
+    "15 January 2027: store enough water in the evening for the next day.\n29 January 2027: give a signed proxy form to the office.",
+  );
+  assert.deepEqual(made[0].identifiers, [], "enough must not yield a reference");
+  assert.deepEqual(made[1].identifiers, [], "form to is prose, not a reference");
+});
+
+test("a reference the source does not hold is still reported, so the check stays meaningful", () => {
+  const made = evidenceFor("1. 31 January 2027: Submit Form C", extract);
+  assert.ok(made[0].identifiers.some((i) => i.startsWith("Form C")));
+});
+
+test("an amount does not swallow the comma that ends its clause", () => {
+  const made = evidenceFor("1. 20 January 2027: pay maintenance of Rs 7,500, by UPI", "Pay Rs 7,500 by UPI.");
+  assert.deepEqual(made[0].amounts, ["Rs 7,500"]);
+  assert.deepEqual(made[0].amountsVerified, [true], "the amount in the source verifies");
+});
+
 test("the extract becomes paragraph segments in reading order, without invented pages", () => {
   const made = sourceSegments(extract);
   assert.equal(made.length, 4);
   assert.deepEqual(made.map((s) => s.index), [0, 1, 2, 3]);
   assert.ok(made[1].text.includes("Rs. 6,200"));
+});
+
+test("an extract with no blank lines is split by line, so coverage means something", () => {
+  // A PDF page read line by line: one segment would let any two shared words anywhere in the
+  // page vouch for an action, which is exactly the false confidence this must not give.
+  const page = "Gulmohar Court Residents' Society\nCircular 27: tank cleaning\n15 January 2027: store water\n20 January 2027: pay Rs 7,500";
+  const made = sourceSegments(page);
+  assert.equal(made.length, 4);
+  assert.equal(made[2].text, "15 January 2027: store water");
+  // A sourced line still finds its own line, and only that line.
+  const found = evidenceFor("1. 20 January 2027: pay Rs 7,500", page);
+  assert.equal(found[0].status, "supported");
+  assert.deepEqual(found[0].segments.map((s) => s.index), [3]);
+});
+
+test("an extract that does have blank lines keeps them as the paragraph breaks", () => {
+  const made = sourceSegments("One line\nstill the first block\n\nA second paragraph");
+  assert.equal(made.length, 2);
+  assert.equal(made[0].text, "One line still the first block");
 });
 
 test("sourced actions are supported with their segments; invented ones stay unverified", () => {
