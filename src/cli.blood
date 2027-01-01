@@ -513,24 +513,30 @@ priv fn report_exit(problem: str, status: u8) -> u8 needs { std.sys.Stdio } {
     status
 }
 
-/// What this build is, and which capabilities actually work on this machine. It reads no store and
-/// opens no window, so a reader can ask before trusting anything else — and so a broken or moved
-/// data folder cannot stop the command that explains what is installed. Everything is derived from
-/// what the build can see: the platform, the CPU, whether a provider key is present, and whether
-/// the helper a feature needs is installed. Nothing here is a guess dressed as a fact, so a
-/// capability that cannot be determined says so rather than claiming to work.
+/// What this build is, and which capabilities are configured, built and verified. It reads no
+/// store and opens no window, so a reader can ask before trusting anything else — and so a broken
+/// or moved data folder cannot stop the command that explains what is installed. Everything is
+/// derived from what the build can see: the platform, the CPU, whether a provider key is present,
+/// and whether the helper a feature needs is installed. The report separates configuration (what
+/// is set up), build support (what this binary can do) and verified runtime (what actually ran),
+/// because a key being present does not mean consent was granted, connectivity was established,
+/// the key is valid, or the remote provider is operational — it means only that the environment
+/// variable was set. Nothing here is a guess dressed as a fact.
 pub fn version_text(os: std.os.Os, cpu: std.os.CpuArch, key_present: bool, player: str, dialog: str) -> str {
     let lines: Vec<str> = []
     lines.push("marrow ${APP_VERSION}")
     lines.push("platform: ${os_name(os)}/${cpu_name(cpu)}")
     lines.push("build: release identity not recorded in this source tree; no commit, tag or verification is claimed")
     lines.push("export: json schema ${EXPORT_SCHEMA}; eml, ics, csv, md alongside it")
-    lines.push("capabilities:")
-    lines.push("  capture: ${needs_key(key_present)}")
-    lines.push("  translate: ${needs_key(key_present)}")
-    lines.push("  speak: ${speak_state(key_present, player)}")
-    lines.push("  window: ${window_state(os, dialog)}")
-    lines.push("  source review, list, export, forget: local, no key needed")
+    lines.push("configuration:")
+    lines.push("  api key: ${key_state(key_present)}")
+    lines.push("  sound player: ${if player.is_empty() { "not installed".clone() } else { player.clone() }}")
+    lines.push("  file picker: ${if dialog.is_empty() { "not installed".clone() } else { dialog.clone() }}")
+    lines.push("build support:")
+    lines.push("  capture, translate, speak: compiled in; require api key and consent")
+    lines.push("  ${desktop_support(os)}")
+    lines.push("verified runtime: not checked by this command; run capture or speak to test")
+    lines.push("local (no key, no consent, no network): source review, list, export, forget")
     std.text.join(lines, "\n")
 }
 
@@ -550,28 +556,21 @@ priv fn cpu_name(cpu: std.os.CpuArch) -> str {
     }
 }
 
-/// A provider-backed feature without a key says what it needs instead of "unavailable", so the
-/// reader has an action to take rather than a dead end.
-priv fn needs_key(key_present: bool) -> str {
-    if key_present { "ready".clone() } else { "needs SARVAM_API_KEY".clone() }
+/// A provider key that is present says only that the environment variable was set. It does not
+/// mean consent was granted, connectivity was established, the key is valid, or the remote
+/// provider is operational — those are separate things this command does not check.
+priv fn key_state(key_present: bool) -> str {
+    if key_present { "present (set in environment; not verified, consent not checked)" } else { "not set" }
 }
 
-/// Sound needs both the key that pays for it and a program that can play it: either one missing
-/// means the feature cannot work here, and the report names which.
-priv fn speak_state(key_present: bool, player: str) -> str {
-    if player.is_empty() { return "no sound player installed".clone() }
-    if !key_present { return "needs SARVAM_API_KEY".clone() }
-    "ready; plays through $player".clone()
-}
-
-/// The window is the one capability that depends on both the platform and installed helpers. It
-/// is never claimed for a build with no window support, and on Linux without a file-dialog program
-/// the app still opens while the picker cannot, so the difference is stated rather than hidden.
-priv fn window_state(os: std.os.Os, dialog: str) -> str {
-    if os is .Wasm { return "not available in this build".clone() }
-    return match dialog.is_empty() {
-        false => "available; file picker via $dialog"
-        true => "available; no file picker installed, so attach needs a typed path"
+/// The desktop GUI support depends on the platform: Linux and macOS use a no-op stub (the
+/// window opens nothing), so the report says that rather than claiming a usable desktop.
+priv fn desktop_support(os: std.os.Os) -> str {
+    match os {
+        .Windows => "desktop GUI: compiled in, but native emission is blocked upstream (D-016)"
+        .Linux => "desktop GUI: no-op stub only (no real window backend on this platform)"
+        .MacOs => "desktop GUI: no-op stub only (no real window backend on this platform)"
+        .Wasm => "desktop GUI: not available in this build"
     }
 }
 

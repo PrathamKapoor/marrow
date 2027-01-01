@@ -264,35 +264,38 @@ test "parse_command accepts version, and nothing that is not it" {
     assert parse_command(["versions"]) is .None
 }
 
-test "the version report names the build, the machine and only the capabilities that work" {
+test "the version report names the build, the machine and separates config from runtime" {
     let shown = version_text(.Windows, .X86_64, false, "", "")
     assert shown.starts_with("marrow 0.1.0")
     assert shown.contains("platform: windows/x86_64")
     // No commit, tag or verification is invented for a build that does not record one.
     assert shown.contains("no commit, tag or verification is claimed")
     assert shown.contains("json schema 2")
-    // Without a key the provider features name what they need, not a dead end.
-    assert shown.contains("capture: needs SARVAM_API_KEY")
-    assert shown.contains("translate: needs SARVAM_API_KEY")
-    // Without a player, sound is not offered at all, whatever the key.
-    assert shown.contains("speak: no sound player installed")
-    // The window is stated with the picker it actually has.
-    assert shown.contains("window: available; no file picker installed, so attach needs a typed path")
+    // A key being absent is stated as configuration, not as a capability verdict.
+    assert shown.contains("api key: not set")
+    // Without a player, sound is not offered.
+    assert shown.contains("sound player: not installed")
+    assert shown.contains("file picker: not installed")
+    // The desktop GUI is not claimed as available on Windows (blocked upstream).
+    assert shown.contains("native emission is blocked upstream")
+    // Configuration and runtime are separated: the report says it did not verify runtime.
+    assert shown.contains("verified runtime: not checked by this command")
     // Local work is called out as needing nothing.
-    assert shown.contains("source review, list, export, forget: local, no key needed")
+    assert shown.contains("local (no key, no consent, no network)")
 }
 
-test "the version report says which helper each working capability uses" {
-    let shown = version_text(.Linux, .Aarch64, true, "/usr/bin/paplay", "/usr/bin/zenity")
-    assert shown.contains("platform: linux/aarch64")
-    assert shown.contains("capture: ready")
-    assert shown.contains("speak: ready; plays through /usr/bin/paplay")
-    assert shown.contains("window: available; file picker via /usr/bin/zenity")
+test "a present key does not imply consent, connectivity or validity" {
+    let shown = version_text(.Linux, .X86_64, true, "/usr/bin/paplay", "/usr/bin/zenity")
+    assert shown.contains("api key: present (set in environment; not verified, consent not checked)")
+    assert shown.contains("sound player: /usr/bin/paplay")
+    assert shown.contains("file picker: /usr/bin/zenity")
+    // Linux desktop is a stub, not a usable GUI.
+    assert shown.contains("no-op stub only")
 }
 
 test "a build with no window support does not claim one" {
     let shown = version_text(.Wasm, .X86_64, false, "", "")
-    assert shown.contains("window: not available in this build")
+    assert shown.contains("desktop GUI: not available in this build")
 }
 
 test "the app version is the one the package manifest declares" {
