@@ -65,8 +65,8 @@ local vendored-desktop vehicle, not a distribution path), `VM` (Blood's VM engin
 
 | Run | SHA | Result |
 |---|---|---|
+| 53176778429 | `73a151f` | all four jobs executed and passed: Web (10 steps), macOS (13 steps), Ubuntu (13 steps), Windows (8 steps) |
 | 53161203742 | `59fab55` | all four jobs green (verified baseline) |
-| 53151275330 | `9002c1f` | all four jobs green |
 
 ## Owner decisions still required
 

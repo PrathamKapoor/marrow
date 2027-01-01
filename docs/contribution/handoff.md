@@ -12,7 +12,9 @@ errors on Windows and Linux; `tools/check-sandbox.sh` all green; `blood build` O
 structural assertions; `tools/package-linux.sh` — `git archive` source, `blood pkg fetch`,
 extraction test seeds store, approves, exports JSON (parsed) and reviews. Web 71/71 + tsc
 clean + build OK. Windows VM: `blood check` + VM tests pass (host has no Clang/SDK for native).
-CI on `59fab55` (verified baseline): all four jobs green. The provider boundary is
+CI run 53176778429 on `73a151f` (final SHA): all four jobs green — Web (10 steps), macOS (13
+steps), Ubuntu (13 steps), Windows (8 steps). macOS executed this time, unlike the previous run
+on `72d581e` which was cancelled with 0 steps (runner provisioning timeout). The provider boundary is
 compile-enforced: every Live provider layer needs `{ Consent, Budget }`. Export is a local
 read gated on an approved SaveDraft. Next: the owner decisions in `feature-parity.md` (platform
 TLS, handle-based sandbox, OS keychain, signed release, build manifest, LICENSE); localization
@@ -62,7 +64,8 @@ is not begun and must wait until Windows and Linux feature gates are satisfied.
    OK; `tools/verify-exports.sh` — JSON/CSV/EML parsed by Python stdlib (independent parsers),
    ICS/MD checked by custom structural assertions; `tools/package-linux.sh` — `git archive`
    tracked-only source, extraction test seeds store, approves, exports JSON (parsed) and reviews.
-   CI run 53161203742 on `59fab55` (verified baseline): all four jobs green. npm audit at
+   CI run 53176778429 on `73a151f` (final SHA): all four jobs green — Web, macOS, Ubuntu, Windows
+   all executed and passed. npm audit at
    baseline: 0 known vulnerabilities (report date 2026-12-30; not proof of security).
 10. **Known blockers/limitations.** (a) No macOS host — process-kill recovery is proven by
     deterministic crash-window simulations, not by kill -9; the failpoint harness remains owner/CI

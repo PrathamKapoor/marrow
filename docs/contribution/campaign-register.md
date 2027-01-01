@@ -92,8 +92,8 @@ a resource this environment cannot provide:
 
 | Run | SHA | Result |
 |---|---|---|
+| 53176778429 | `73a151f` | all four jobs executed and passed: Web (10 steps), macOS (13 steps), Ubuntu (13 steps), Windows (8 steps) |
 | 53161203742 | `59fab55` | all four jobs green (verified baseline) |
-| 53151275330 | `9002c1f` | all four jobs green |
 
 A macOS job that reports `cancelled` with zero steps is a provisioning timeout, not a code
 failure, and is not counted as a macOS result either way.
