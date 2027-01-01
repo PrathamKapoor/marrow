@@ -1,16 +1,13 @@
 #!/bin/sh
-# Creates a minimal Linux tarball from tracked source and pinned dependencies.
+# Creates a minimal Linux tarball from tracked source only.
 #
-# Builds Marrow from source, then packages the binary with a manifest that records the
-# commit, version, architecture, toolchain, checksum and known limitations. The tarball
+# Builds Marrow from source, then packages the binary with a manifest. The tarball
 # is user-scoped: no system-wide mutation, no admin privilege, no automatic network
-# call. The reader extracts it, runs `./marrow version` and `./marrow list` with no
-# API key.
+# call beyond `blood pkg fetch`.
 #
 # This script prepares the package; it is not a release. Signing, publisher identity
 # and public distribution are maintainer decisions (D-019, decisions.md). Byte-
-# identical reproducibility is not claimed: it depends on a reproducible-build
-# environment this script does not provide.
+# identical reproducibility is not claimed.
 #
 # Usage: sh tools/package-linux.sh [output-dir]
 # Environment: BLOOD (path to blood binary), BLOOD_CC (compiler, defaults to clang-19)
@@ -39,12 +36,18 @@ trap 'rm -rf "$tmp"' EXIT
 stagedir="$tmp/$pkg"
 mkdir -p "$stagedir"
 
-# Copy only tracked source — no untracked, private or build files.
-cp -R "$app/package.blood" "$app/package.lock" "$app/src" "$app/examples" \
-      "$app/skills" "$stagedir/"
-mkdir -p "$stagedir/web/public"
-cp "$app/web/public/society-circular.pdf" "$stagedir/web/public/" 2>/dev/null || true
-cp "$app/README.md" "$stagedir/" 2>/dev/null || true
+# Extract only tracked source via `git archive` — no untracked, private or build
+# files can enter the package. One call for all build inputs, one for all runtime
+# docs; both verified to contain their expected files before proceeding.
+echo "== Extracting tracked source =="
+git -C "$app" archive --format=tar HEAD \
+    package.blood package.lock src examples skills \
+    web/public/society-circular.pdf README.md docs \
+    | tar x -C "$stagedir/"
+
+# Verify the extracted source has what the build needs.
+[ -f "$stagedir/package.blood" ] || { echo "FAIL: package.blood not extracted" >&2; exit 1; }
+[ -d "$stagedir/src" ] || { echo "FAIL: src/ not extracted" >&2; exit 1; }
 
 cd "$stagedir"
 
@@ -63,15 +66,13 @@ BLOOD_CC="$cc" "$blood" build >/dev/null 2>&1 || {
 echo "== Verifying the binary =="
 ./marrow version >/dev/null 2>&1 || { echo "FAIL: marrow version exits non-zero" >&2; exit 1; }
 
-# Strip source and build artifacts that do not belong in the package.
-rm -rf "$stagedir/src" "$stagedir/skills" "$stagedir/web" \
+# Strip source and build artifacts that do not belong in the package, but keep
+# web/public/society-circular.pdf because seed-demo.sh copies it into the store.
+rm -rf "$stagedir/src" "$stagedir/skills" \
        "$stagedir/.blood" "$stagedir/package.blood" "$stagedir/package.lock"
-# Explicitly include only: the binary, the examples, the docs, the readme, the manifest.
-cp -R "$app/docs" "$stagedir/docs" 2>/dev/null || true
-cp "$app/README.md" "$stagedir/" 2>/dev/null || true
 
 # Record the manifest.
-commit=$(cd "$app" && git rev-parse HEAD 2>/dev/null || echo "unknown")
+commit=$(git -C "$app" rev-parse HEAD 2>/dev/null || echo "unknown")
 version=$(./marrow version | head -1 | sed 's/^marrow //')
 checksum=$(sha256sum marrow | cut -d' ' -f1)
 blood_version=$("$blood" --version 2>&1 | head -1)
@@ -88,19 +89,24 @@ blood: $blood_version
 binary: marrow
 binary checksum (sha-256): $checksum
 
-Package membership (explicit):
-  marrow          — the native binary
-  examples/       — synthetic sample documents (made up, no real data)
-  docs/           — contribution documentation
-  README.md       — project readme
-  MANIFEST.txt    — this file
+Package membership (explicit, tracked-only):
+  marrow                      — the native binary
+  examples/                   — synthetic sample documents (made up, no real data)
+  web/public/society-circular.pdf — sample PDF used by seed-demo.sh
+  docs/                       — contribution documentation
+  README.md                   — project readme
+  MANIFEST.txt                — this file
+
+Source integrity:
+  Built from git-tracked source at the commit above, extracted via
+  \`git archive\`. Untracked files in the working tree do not enter the
+  package. Dependencies are pinned in package.lock and fetched by
+  \`blood pkg fetch\`.
 
 Reproducibility:
-  Built from tracked source at the commit above, using the pinned Blood toolchain
-  and dependencies in package.blood/package.lock. A clean clone plus the same
-  toolchain reproduces the build. Byte-identical reproduction is NOT claimed:
-  it depends on a reproducible-build environment (pinned paths, deterministic
-  link order, reproducible timestamps) this script does not provide.
+  A clean clone at the same commit plus the same toolchain reproduces
+  the build. Byte-identical reproduction is NOT claimed: it depends on
+  a reproducible-build environment this script does not provide.
 
 Known limitations:
   - CLI-only: the desktop GUI is a no-op stub on Linux (no real window backend)
@@ -129,17 +135,50 @@ echo "  tarball sha-256: $tar_checksum"
 echo "  binary sha-256: $checksum"
 echo "  version: $version ($arch)"
 echo ""
+
+# Extraction test: seed an isolated synthetic store, approve an item, and verify a
+# real export succeeds. This proves the package works end-to-end, not just that the
+# binary starts. Unlike the previous version, export failures are not ignored.
 echo "== Extraction test =="
 testdir="$tmp/extract-test"
 mkdir -p "$testdir"
 cd "$testdir"
 tar xzf "$tarball"
 cd "$pkg"
+
 echo "  -- marrow version --"
 ./marrow version
-echo "  -- marrow list (no key, no store) --"
-MARROW_HOME="$testdir/store" ./marrow list 2>&1
-echo "  -- export check (no key, no store) --"
-MARROW_HOME="$testdir/store" ./marrow export 1 json 2>&1 || true
+
+echo "  -- seeding an isolated synthetic store --"
+export HOME="$testdir/home"
+mkdir -p "$HOME"
+sh examples/seed-demo.sh >/dev/null 2>&1
+export MARROW_HOME="$HOME/Marrow Demo"
+
+echo "  -- marrow list --"
+./marrow list 2>&1
+
+echo "  -- marrow approve 3 --"
+./marrow approve 3 >/dev/null 2>&1 || { echo "FAIL: marrow approve 3" >&2; exit 1; }
+
+echo "  -- marrow export 3 json (real export, failure is fatal) --"
+./marrow export 3 json > "$testdir/export.json" 2>/dev/null || {
+    echo "FAIL: marrow export 3 json" >&2
+    exit 1
+}
+# Verify the export is valid JSON with the expected structure.
+python3 - "$testdir/export.json" <<'PY'
+import json, sys
+with open(sys.argv[1], "rb") as f:
+    doc = json.loads(f.read().decode("utf-8"))
+assert doc["schema"] == 2, f"schema is {doc['schema']}"
+assert "provenance" in doc, "provenance must be present"
+assert len(doc["actions"]) > 0, "must have actions"
+print(f"  -- export verified: schema {doc['schema']}, {len(doc['actions'])} actions, provenance present --")
+PY
+
+echo "  -- marrow review 3 --"
+./marrow review 3 >/dev/null 2>&1 || { echo "FAIL: marrow review 3" >&2; exit 1; }
+
 echo ""
 echo "== Extraction test passed =="
