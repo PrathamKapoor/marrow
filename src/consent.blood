@@ -47,6 +47,7 @@ pub fn require_consent() needs { Consent } fails { AppError } {
 /// which only Marrow writes to.
 pub fn agree_to(data_dir: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { AppError } {
     let path = std.path.join(data_dir, CONSENT_FILE)
+    std.sys.Fs.make_dir_all(data_dir) catch { e => fail io_error(data_dir, e) }
     let record = ConsentRecord { granted: true, at: unix_seconds() }
     std.sys.write_text(path, "${std.json.encode(record)}\n") catch { e => fail io_error(path, e) }
     "Marrow may now send document text and prompts to the provider. Run marrow revoke to take that back."
