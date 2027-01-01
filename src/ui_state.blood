@@ -662,5 +662,6 @@ pub fn error_line(e: AppError) -> str {
         .Io { path, detail } => "Couldn't use $path: ${clipped(detail, MAX_DETAIL)}"
         .Output { detail } => clipped(detail, MAX_DETAIL)
         .NotExportable { id, detail } => "Item $id can't be exported: ${clipped(detail, MAX_DETAIL)}"
+        .Unrecoverable { path, detail } => "Nothing was deleted: $path holds recovery state that can't be read: ${clipped(detail, MAX_DETAIL)}"
     }
 }

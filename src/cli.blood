@@ -252,40 +252,38 @@ pub fn run_revoke(data_dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     } catch { e => report(std.text.show(e)) }
 }
 
-/// Deletes the whole store: the queue with its journal and undo records, and the consent record.
-/// The drafts an approval already wrote stay on disk, because deleting a queue row is not a file
-/// operation — the reader deletes those like any other file of theirs. Refuses unless `confirmed`
-/// is true, so the irreversible bulk deletion needs an explicit `--yes`. Before deleting, it
-/// checks the journal for unfinished approvals through the `Db` capability — the same protection
-/// the per-item forget has — so an open intent that could reconcile an external file change is
-/// never destroyed. A store with no database file skips the journal check (nothing to forget).
+/// Deletes every record the store keeps: the queue with its translations, the undo log and the
+/// journal, plus the consent record. The drafts an approval already wrote stay on disk, because
+/// deleting a queue row is not a file operation — the reader deletes those like any other file of
+/// theirs. Refuses unless `confirmed` is true, so the irreversible bulk deletion needs an explicit
+/// `--yes`.
+///
+/// The queue rows go in one transaction (`Db.forget_all`) and the database file itself is kept, so
+/// no connection, WAL or shared-memory file is unlinked while something may be reading it. That
+/// transaction refuses while an approval is unfinished and also refuses when the journal can't be
+/// read: unreadable recovery state is not proof that there is nothing pending, and destroying it
+/// could orphan a half-written external change. A store with no database file has nothing to erase
+/// and only the consent record is removed.
 pub fn run_forget_all(data_dir: str, confirmed: bool) -> u8 needs { Db, std.sys.Fs, std.sys.Stdio } {
     try {
         if !confirmed {
-            say("This deletes the whole store: every item, the journal and the consent record.\nRun `marrow forget all --yes` to confirm.\n")?
+            say("This deletes every item Marrow queued, its journal and the consent record.\nRun `marrow forget all --yes` to confirm.\n")?
             return 2
         }
         let db_path = std.path.join(data_dir, DB_FILE)
+        let erased = 0
         if path_kind(db_path)? is .File {
-            // A corrupted or non-SQLite file at the database path has no readable journal, so it
-            // is safe to delete — the check only refuses when open approvals can be read.
-            let open: Result<Vec<JournalEntry>, AppError> = try Db.journal_open_all()
-            match move open {
-                .Ok(entries) => {
-                    if !entries.is_empty() {
-                        fail AppError.Stuck { id: entries[0].item_id, detail: "an approval is unfinished; run marrow list to resolve it before forgetting everything" }
-                    }
-                }
-                .Err(_) => {}
-            }
+            erased = Db.forget_all()?
         }
-        for name in [DB_FILE, "${DB_FILE}-wal", "${DB_FILE}-shm", CONSENT_FILE] {
-            let path = std.path.join(data_dir, name)
-            let kind = path_kind(path)?
-            if kind is .Nothing { continue }
-            std.sys.Fs.remove(path) catch { e => fail io_error(path, e) }
+        let consent = std.path.join(data_dir, CONSENT_FILE)
+        if path_kind(consent)? is .File {
+            std.sys.Fs.remove(consent) catch { e => fail io_error(consent, e) }
         }
-        say("Forgot everything: the queue, its journal and the consent record are gone. A draft an earlier approval wrote stays where it is.\n")?
+        if erased == 0 {
+            say("Forgot everything: no items were queued and the consent record is gone. A draft an earlier approval wrote stays where it is.\n")?
+        } else {
+            say("Forgot everything: $erased item(s), the journal and the consent record are gone. A draft an earlier approval wrote stays where it is.\n")?
+        }
         0
     } catch { e => report(std.text.show(e)) }
 }

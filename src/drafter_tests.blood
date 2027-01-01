@@ -21,6 +21,7 @@ priv layer DbStub: Db {
     fn list_activity() -> Vec<Activity> fails { AppError } { [] }
     fn skip_item(id: i64) fails { AppError } { fail AppError.NotFound { id } }
     fn forget_item(id: i64) fails { AppError } { fail AppError.NotFound { id } }
+    fn forget_all() -> i64 fails { AppError } { fail AppError.Unrecoverable { path: HOME.clone(), detail: "no store" } }
     fn begin_approval(id: i64, _op: FileOp, _done: Status, _revision: i64, _hash: str, _size: i64) -> JournalEntry fails { AppError } { fail AppError.NotFound { id } }
     fn cancel_approval(id: i64, _undo_id: i64) fails { AppError } { fail AppError.NotFound { id } }
     fn undo_entries(_item_id: i64) -> Vec<UndoEntry> fails { AppError } { [] }

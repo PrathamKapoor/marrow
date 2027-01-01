@@ -56,4 +56,7 @@ pub enum AppError {
     Output { detail: str },
     /// Only an approved draft can be exported; this item isn't one. Nothing is read off the device.
     NotExportable { id: i64, detail: str },
+    /// The store can't prove it is safe to erase because its recovery state can't be read.
+    /// Nothing was deleted.
+    Unrecoverable { path: str, detail: str },
 }

@@ -57,24 +57,29 @@ test "forget all without --yes refuses and deletes nothing" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture, DbLive("/data/marrow.db") } {
         std.sys.Fs.make_dir_all("/data")?
         std.sys.write_text("/data/marrow.db", "db")?
+        std.sys.write_text("/data/consent.json", "{\"granted\":true,\"at\":1}\n")?
         assert run_forget_all("/data", false) == 2
         assert std.sys.Fs.stat("/data/marrow.db")?.len == 2
+        assert path_kind("/data/consent.json")? is .File
     }
 }
 
-test "forget all removes the store, its sidecars and the consent record" {
+test "forget all erases every queue record and the consent record, and keeps the drafts" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture, DbLive("/data/marrow.db") } {
         std.sys.Fs.make_dir_all("/data")?
-        std.sys.write_text("/data/marrow.db", "db")?
-        std.sys.write_text("/data/marrow.db-wal", "wal")?
-        std.sys.write_text("/data/consent.json", "{}\n")?
+        let id = Db.insert_item(NewItem { source: .Capture, raw_input: "x", doc_extract: .None, source_path: .None, draft_title: "Note", draft_body: "Body", action: .SaveDraft })?
+        let _ = Db.save_translation(id, Translation { lang: "hi-IN", title: "टिप्पणी", body: "पाठ" })?
+        std.sys.write_text("/data/consent.json", "{\"granted\":true,\"at\":1}\n")?
         std.sys.Fs.make_dir_all("/data/drafts")?
         std.sys.write_text("/data/drafts/kept.md", "kept")?
         assert run_forget_all("/data", true) == 0
+        // The approved-file rule is unchanged: a draft an approval wrote is the reader's file.
         assert std.sys.Fs.stat("/data/drafts/kept.md")?.len == 4
-        for gone in ["/data/marrow.db", "/data/marrow.db-wal", "/data/consent.json"] {
-            assert path_kind(gone)? is .Nothing
-        }
+        assert path_kind("/data/consent.json")? is .Nothing
+        // The database file itself stays, because unlinking it under a reader is not atomic; the
+        // schema is still there and the queue opens empty.
+        assert path_kind("/data/marrow.db")? is .File
+        assert Db.list_items()?.is_empty()
     }
 }
 
@@ -86,8 +91,36 @@ test "forget all refuses while an approval is unfinished" {
         let _ = Db.begin_approval(id, dst, .Approved, 0, "hash", 4)?
         assert run_forget_all("/data", true) == 1
         assert path_kind("/data/marrow.db")? is .File
+        // Nothing was erased: the item and its open journal intent are still there to reconcile.
+        assert Db.get_item(id)?.status is .Approved
+        assert Db.journal_open(id)? is .Some(_)
         let stderr = std.sys.Stdio.Capture.stderr_text()?
         assert stderr.contains("Stuck")
+    }
+}
+
+test "forget all refuses unreadable recovery state instead of deleting it" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture, DbLive("/data/marrow.db") } {
+        std.sys.Fs.make_dir_all("/data")?
+        // A file at the database path that is not a SQLite store: its journal can't be read, so it
+        // proves nothing about pending effects. It must not be destroyed.
+        std.sys.write_text("/data/marrow.db", "not a database")?
+        std.sys.write_text("/data/consent.json", "{\"granted\":true,\"at\":1}\n")?
+        assert run_forget_all("/data", true) == 1
+        assert std.sys.Fs.stat("/data/marrow.db")?.len == 14
+        assert path_kind("/data/consent.json")? is .File
+        assert !std.sys.Stdio.Capture.stderr_text()?.is_empty()
+    }
+}
+
+test "forget all twice is safe, and an empty store says nothing was queued" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture, DbLive("/data/marrow.db") } {
+        std.sys.Fs.make_dir_all("/data")?
+        let _ = Db.insert_item(NewItem { source: .Capture, raw_input: "x", doc_extract: .None, source_path: .None, draft_title: "Note", draft_body: "Body", action: .SaveDraft })?
+        assert run_forget_all("/data", true) == 0
+        assert run_forget_all("/data", true) == 0
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("no items were queued")
+        assert Db.list_items()?.is_empty()
     }
 }
 
