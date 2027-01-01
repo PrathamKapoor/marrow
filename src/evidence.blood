@@ -44,29 +44,30 @@ pub fn source_segments(extract: str) -> Vec<Segment> {
 }
 
 /// Every `<...>` span becomes one space; an unclosed `<` stays as it is, as the web's
-/// `/<[^>]*>/g` leaves it.
+/// `/<[^>]*>/g` leaves it. Iterates over Unicode scalars, not bytes, so Devanagari and other
+/// multi-byte characters survive intact.
 priv fn ev_strip_tags(text: str) -> str {
     let out = ""
+    let chars = ev_scalars_of(text)
     let at: u64 = 0
-    let bytes = std.bytes.of_str(text)
-    while at < bytes.len() {
-        if bytes[at] == 60 {
-            let close = ev_find_byte(bytes, at + 1, 62)
+    while at < chars.len() {
+        if chars[at] == 60 {
+            let close = ev_find_char(chars, at + 1, 62)
             if close is .Some(end) {
                 out.push(" ")
                 at = end + 1
                 continue
             }
         }
-        out.push_scalar(bytes[at].to_u32())
+        out.push_scalar(chars[at])
         at += 1
     }
     out
 }
 
-priv fn ev_find_byte(bytes: [u8], from: u64, want: u8) -> Option<u64> {
-    for i in from..bytes.len() {
-        if bytes[i] == want { return .Some(i) }
+priv fn ev_find_char(chars: Vec<std.text.Char>, from: u64, want: u32) -> Option<u64> {
+    for i in from..chars.len() {
+        if chars[i] == want { return .Some(i) }
     }
     .None
 }
@@ -116,14 +117,21 @@ priv fn ev_keep_word(mut out: Vec<str>, move word: str) {
     out.push(word)
 }
 
-/// How many of `line`'s significant words appear in `text`'s.
+/// How many of `line`'s significant words appear in `text`'s. Common structural words (the,
+/// and, for, was, not, per, …) are excluded so a date in an unrelated paragraph cannot alone
+/// create a false overlap.
 priv fn ev_overlap_count(line: str, text: str) -> u64 {
     let have = ev_tokens_of(text)
     let hits: u64 = 0
     for word in ev_tokens_of(line) {
+        if ev_is_stopword(word) { continue }
         if have.contains(word) { hits += 1 }
     }
     hits
+}
+
+priv fn ev_is_stopword(word: str) -> bool {
+    word == "the" || word == "and" || word == "for" || word == "are" || word == "was" || word == "not" || word == "but" || word == "per" || word == "via" || word == "all" || word == "any" || word == "can" || word == "its" || word == "our" || word == "out" || word == "who" || word == "how" || word == "why" || word == "did" || word == "yet" || word == "too" || word == "own" || word == "has" || word == "had" || word == "his" || word == "her" || word == "she"
 }
 
 /// Every dated, sourced action line of a draft, with the evidence the extract holds for it.
@@ -147,7 +155,7 @@ pub fn evidence_for(draft: str, extract: str) -> Vec<ActionEvidence> {
             amounts_verified.push(extract.contains(amount))
         }
         let identifiers = ev_identifiers_in(what)
-        let dated = dates.len() > 0 && ev_dated_in(segments, dates[0])
+        let dated = dates.len() > 0 && ev_dated_in_supporting(segments, dates[0], what)
         let ranked = ev_rank_segments(what, segments)
         out.push(ActionEvidence {
             what,
@@ -178,11 +186,13 @@ priv fn ev_rank_segments(what: str, segments: Vec<Segment>) -> Vec<Segment> {
 
 priv struct Ranked { segment: Segment, score: u64 }
 
-/// Whether the action's first clear date appears as a clear date in some segment.
-priv fn ev_dated_in(segments: Vec<Segment>, want: u64) -> bool {
+/// Whether the action's first clear date appears in a segment that also shares at least two
+/// significant content words with the action — so a date in an unrelated paragraph never alone
+/// supports an obligation.
+priv fn ev_dated_in_supporting(segments: Vec<Segment>, want: u64, what: str) -> bool {
     for segment in segments {
         for key in dates_in(segment.text) {
-            if key == want { return true }
+            if key == want && ev_overlap_count(what, segment.text) >= 2 { return true }
         }
     }
     false
@@ -205,6 +215,8 @@ priv fn ev_scalars_text(chars: Vec<std.text.Char>, from: u64, to: u64) -> str {
 }
 
 /// The ev_lowered scalars of `word` at `at`, when they all fit; answers where they end.
+/// Both the keyword and the text are lowercased, so "Rs." matches keyword "rs." and "Form"
+/// matches keyword "form".
 priv fn ev_word_at(chars: Vec<std.text.Char>, at: u64, word: str) -> Option<u64> {
     let i = at
     for c in word.chars() {
@@ -212,7 +224,8 @@ priv fn ev_word_at(chars: Vec<std.text.Char>, at: u64, word: str) -> Option<u64>
         let n: u32 = c
         let want = if n >= 65 && n <= 90 { n + 32 } else { n }
         let have: u32 = chars[i]
-        if have != want { return .None }
+        let have_lower = if have >= 65 && have <= 90 { have + 32 } else { have }
+        if have_lower != want { return .None }
         i += 1
     }
     .Some(i)
