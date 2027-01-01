@@ -1,18 +1,23 @@
 # Marrow contribution — handoff
 
-Updated: 2027-01-01 04:50 IST · A3 continuation + CLI export wiring landed at HEAD `f9a44b5`, on
-`contrib/marrow-trust-and-actions`, nothing pushed. Landed in order: .eml serializer + tests
-(57e2242/7e91b8d), consent gate + record + `marrow agree|revoke` (c8045c7/62ef8ea), provider
-request budget (4384deb), source-review evidence model (6463efd), `Secrets` adapter (59bc742),
-`marrow forget all` (4be8c63), `marrow export <id> eml|ics|csv|json|md` (f9a44b5). `blood check`
-0 errors; VM at the tip: 172 picked / 45 executed / 45 passed / 0 failed / 127 refused — executed
-includes the pure consent-decode, budget-weighting, export gate/selection (`export_words`), eml
-and segment tests; the refused are the marrow host-effect batch plus the export routing test that
-calls the date-reading serializers, CI-bound. The provider boundary is compile-enforced: every Live
+Updated: 2027-01-01 05:30 IST · Branch published to the contributor's fork at HEAD `6c9dcb1`,
+on `contrib/marrow-trust-and-actions`, nothing pushed to upstream. Landed in order: .eml
+serializer + tests (57e2242/7e91b8d), consent gate + record + `marrow agree|revoke`
+(c8045c7/62ef8ea), provider request budget (4384deb), source-review evidence model (6463efd),
+`Secrets` adapter (59bc742), `marrow forget all` (4be8c63), `marrow export <id> eml|ics|csv|json|md`
+(f9a44b5), CI version-alignment to Blood 0.0.28 + Windows VM exit-code fix (6c9dcb1). `blood check`
+0 errors; Windows VM 45 passed / 0 failed; web 62/62 + tsc clean + build OK. CI run 53091933122:
+Web ✓, Windows ✓, macOS ✗ (17 native test failures), Ubuntu ✗ (same 17). The 17 failures are tests
+that PASS on the VM engine but FAIL on native — the VM does not faithfully simulate shared-state
+mutations (mutex decrements) or platform-sensitive string/date arithmetic, so test assertions that
+are wrong (e.g. budget_tests:12 expects calls_left==1 after 2 charges from FixedBudget(2,3)) pass on
+the VM and fail on native. These need a macOS/Linux native development environment to fix and verify
+locally; the CI is now the verification path. The provider boundary is compile-enforced: every Live
 provider layer needs `{ Consent, Budget }`; charge points are sarvam `json_post`, docai
 `upload_request`/`plain_get`, saaras `send_recording`. The five serializers are now reachable from
 the CLI; export is a local read (no consent, no budget, nothing written or sent) gated on an
-approved SaveDraft. Next: the owner decisions in `feature-parity.md` (GUI export, OS keychain,
+approved SaveDraft. Next: fix the 17 native test failures on macOS/Linux; then the owner decisions
+in `feature-parity.md` (GUI export, OS keychain,
 signed release); draft PR follows this checkpoint.
 
 1. **Mission + current milestone.** Independent contributor campaign to strengthen Marrow's trust,

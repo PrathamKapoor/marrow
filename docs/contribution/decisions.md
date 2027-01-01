@@ -400,3 +400,31 @@ Append-only. One entry per decision, chronological. Author label is the contribu
 - **Affected paths:** `src/cli.blood` (`ExportFormat`, `Command.Export`, `export_format`,
   `export_words`, `export_text`, `format_name`, `run_export`, parse) + tests, `src/errors.blood`
   (`NotExportable`), `src/ui_state.blood` (`error_line` arm), `src/main.blood` (dispatch).
+
+## D-023 — Fork publication and CI verification: 0.0.28 alignment, VM-vs-native gap (A3)
+- **When:** 2027-01-01 05:30 IST
+- **Context:** The branch was published to the contributor's fork for the first time after the A3
+  continuation; the CI ran and revealed two configuration defects and a VM-vs-native behavioural gap.
+- **Decision:** (1) The macOS/Ubuntu CI jobs installed Blood 0.0.20 while `package.lock` pins
+  v0.0.28 tags, so `blood pkg fetch` could not materialize the provenance receipts. Bumped both to
+  0.0.28 (the release ships macOS arm64, Linux x86-64/arm64 and Windows x86-64 archives). (2) The
+  Windows VM step failed because `blood test --engine vm` exits non-zero while any test is refused
+  (host-effect tests are refused by design on Windows, D-016), and the pwsh shell propagated the exit
+  code. Set `$ErrorActionPreference = 'Continue'`, added a null-check on the summary-line match, and
+  `exit 0` after the verdict so a stale `$LASTEXITCODE` cannot fail the step. (3) Recorded that 17
+  native tests fail on macOS/Linux CI: they are tests the VM engine PASSES (they are not refused)
+  but native FAILS, because the VM does not faithfully simulate shared-state mutations (mutex
+  decrements in `FixedBudget`) or platform-sensitive string/date arithmetic. At least one is a
+  confirmed test-assertion bug (`budget_tests.blood:12` expects `calls_left == 1` after 2 charges
+  from `FixedBudget(2, 3)`, but the correct value is 0). These need a macOS/Linux native
+  development environment to fix and verify locally.
+- **Alternatives:** regenerating `package.lock` for 0.0.20 (rejected: the code uses 0.0.28 std
+  features; the lock and the compiler must match); suppressing all native test failures with
+  `--skip-tag` (rejected: hides real failures; the 17 need individual fixes).
+- **Risks:** the 17 native failures mean the VM's "45 passed / 0 failed" claim is necessary but not
+  sufficient — it does not cover shared-state or platform-sensitive tests. Any future test that
+  passes on the VM but uses mutexes, MemFs, or date/string arithmetic may also fail on native. The
+  CI is now the authoritative verification path for native correctness.
+- **Rollback:** revert `6c9dcb1` (CI alignment); the export wiring and docs commits are independent.
+- **Affected paths:** `.github/workflows/ci.yml`, `docs/contribution/handoff.md`,
+  `docs/contribution/feature-parity.md`, `docs/contribution/decisions.md`.

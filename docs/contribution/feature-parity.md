@@ -19,7 +19,7 @@ distribution path), `VM` (Blood's VM engine), `CI` (GitHub Actions), `mock`.
 | F10 email | ◐ mailto + .eml; clipboard button pending | ◐ `eml.blood` RFC 5322 draft: base64 body, RFC 2047 subject, injection-proof, reached by `marrow export <id> eml`; tests parse it back; no GUI | ✖ | ✖ | tracked (web) + VM | Clipboard button; GUI export (D-016-blocked) |
 | F11 privacy | ✅ consent + revocation (fail closed), deletion, honest retention note | ◐ consent gate compile-enforced at the provider boundary + `marrow agree|revoke|forget all`; env-only key via the `Secrets` adapter | ◐ env-only | ◐ env-only | tracked (web) + VM/CI | GUI consent toggle (D-016-blocked); OS keychain |
 | F12 UX & a11y | ◐ WebGL fallback; deep QA pending | ? GUI unexercised on Windows | ? | ✅-ish | — | DPI, keyboard, high-contrast verification (§9) |
-| F13 reliability | ◐ budgets/guards; corpus ✖ | ◐ journal/recovery verified (scratch) | ✅ CI-pending | ✅ CI-pending | scratch + VM | kill -9 failpoints on packaged build |
+| F13 reliability | ◐ budgets/guards; corpus ✖ | ◐ journal/recovery verified (scratch); 17 native tests fail on macOS/Linux CI (VM passes them — VM does not faithfully simulate shared-state mutations) | ✅ CI now runs | ✅ CI now runs | scratch + VM + CI | Fix 17 native test failures; kill -9 failpoints on packaged build |
 | F14 provenance | ✅ provenance.ts + JSON field | ✖ no `marrow version` yet | ✖ | ✖ | tracked (web) | Native version command; package manifest (§12) |
 
 ## Windows-specific implementation gaps (A3 §3, §7)
@@ -43,10 +43,14 @@ distribution path), `VM` (Blood's VM engine), `CI` (GitHub Actions), `mock`.
 - Native GUI, audio and TLS runtime evidence requires the packaged build, which is blocked (above).
 - VM-engine tests cover logic only (host-effect tests are refused by design); Linux/macOS CI runs
   the full native suite via the desktop stub. At the tip the VM run is 172 picked / 45 executed /
-  45 passed / 0 failed / 127 refused — the executed set includes the pure consent-record,
+  45 passed / 0 failed / 127 refused — the executed set includes the pure consent-decode,
   budget-weighting, export gate/selection (`export_words`), eml and segment tests; the refused set
   is the whole marrow host-effect batch plus the export routing test that calls the date-reading
-  serializers, CI-bound.
+  serializers, CI-bound. CI run 53091933122 (commit `6c9dcb1`) after the 0.0.28 version alignment:
+  Web ✓, Windows VM ✓, macOS/Linux native 155 passed / 17 failed — the 17 are tests that the VM
+  engine passes but native does not, because the VM does not faithfully simulate shared-state
+  mutations (mutex decrements in `FixedBudget`) or platform-sensitive string/date arithmetic; they
+  need a macOS/Linux native development environment to fix and verify locally.
 
 ## Owner decisions
 
