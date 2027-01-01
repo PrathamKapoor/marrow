@@ -470,3 +470,56 @@ Append-only. One entry per decision, chronological. Author label is the contribu
   `src/docai.blood`, `src/bulbul_tests.blood`, `src/json.blood`, `src/json_tests.blood`,
   `src/eml.blood`, `src/eml_tests.blood`, `src/main.blood`, `src/errors.blood`,
   `src/ui_state.blood`, `.github/workflows/ci.yml`, `tools/check-sandbox.sh`.
+## D-025 — Continuous completion campaign: source review, version, provenance, corpus, privacy hardening (2027-01-01)
+- **When:** 2027-01-01 13:30–16:00 IST
+- **Context:** The campaign brief asked for every eligible task completed continuously, Windows
+  first, Linux second, localization last. The starting checkpoint was `c2889e6` (98 commits, 88
+  files); CI was green on all four jobs.
+- **Decision and work:**
+  (1) **Evidence scanner fixes** (`e435119`): the scanner read prose fragments as references
+  (`nough` from "enough", `ide` from "outside", `form to" from prose) and amounts swallowed a
+  clause comma (`Rs 7,500,`). The keyword must now start a word, the payload must look like a
+  reference (a number or a single letter), and trailing punctuation is stripped. An extract with
+  no blank lines (a PDF read line by line) is now split by line, so coverage means something.
+  Both native and web mirrors changed together.
+  (2) **`marrow review <id>`** (`8b7b08c`): a CLI source review showing amounts, references, dates
+  and paragraph positions, offline and without consent. An item with no extract says so rather
+  than showing an empty review.
+  (3) **`marrow version`** (`c6d3fe6`): app version, platform/arch, export schema, capabilities
+  (key present, player installed, picker installed), offline without opening a store. No invented
+  commit/tag/verification; unknown model stays `null`.
+  (4) **JSON export provenance** (`9002c1f`): model, shown language, source presence/segments,
+  and per-claim support counts (actions, amounts, references) computed from the same evidence the
+  review view uses. Verified by Python `json` parsing the actual CLI output.
+  (5) **Shared trust corpus** (`f1db8b2`): 12 invented documents with human-reviewed expected
+  values (leap day, impossible 31 April, order-ambiguous numeric dates, leading-zero identifiers,
+  amount-that-looks-like-a-year, no-date, date range, mixed-script, year boundary, missing year).
+  `dates_in` made public so a whole document is checked.
+  (6) **Consent disclosure** (`279bf75`): `marrow agree` names what leaves the device, what
+  stays, and what revoking cannot undo. `marrow revoke` states the same about itself.
+  (7) **Transport allowlist tests** (`7428a26`): only `https://api.sarvam.ai/` for keyed
+  requests; signed links need HTTPS; a bad key is refused without being echoed.
+  (8) **Budget accounting tests** (`79301bb`): each retried request is charged once (6 charges
+  for 6 requests through the real retry loop); a refused request sends nothing and charges nothing.
+  (9) **Independent parser verification** (`1095f6b`): `tools/verify-exports.sh` generates all 5
+  formats through the CLI and parses them with Python stdlib (`json`, `csv`, `email`, raw bytes
+  for ICS).
+  (10) **Web source-review parity** (`3ebc952`): the web SourceReview now shows amounts,
+  references and their verification status; the web JSON export carries provenance.
+  (11) **Platform tests** (`24258e7`): spaces and Unicode in paths on both platforms; Linux path
+  containment (can't leave home, can't reach `.ssh`/`.config`/`.cache`).
+- **What remains blocked:** Windows native emission/packaging/GUI (D-016, no Clang/SDK on this
+  host); OS keychain (D-021, maintainer decision); build-time manifest (D-019, maintainer
+  decision); accessibility (needs GUI runtime); Linux desktop (no supported backend); localization
+  (strictly last, after G-FEATURES).
+- **Test evidence:** Native 242/242 on Linux (WSL Ubuntu, Blood 0.0.28, clang-19); web 67/67;
+  tsc clean; build OK; `tools/verify-exports.sh` all 5 formats parsed; CI 53151275330 on
+  `9002c1f` all four jobs passed.
+- **Rollback:** revert the listed commits individually.
+- **Affected paths:** `src/evidence.blood`, `src/evidence_tests.blood`, `src/cli.blood`,
+  `src/cli_tests.blood`, `src/main.blood`, `src/json.blood`, `src/json_tests.blood`,
+  `src/date_order.blood`, `src/corpus_tests.blood`, `src/consent.blood`, `src/consent_tests.blood`,
+  `src/sarvam_tests.blood`, `src/sarvam_mocks.blood`, `src/docai_tests.blood`,
+  `src/platform_tests.blood`, `web/src/lib/evidence.ts`, `web/src/lib/evidence.test.ts`,
+  `web/src/components/Pane.tsx`, `examples/trust-corpus.txt`, `tools/verify-exports.sh`,
+  `docs/contribution/*`.
