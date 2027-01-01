@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { csvFor, exportName, icsFor, jsonFor, mailtoFor } from "@/lib/exports";
+import { provenanceFor } from "@/lib/provenance";
 import { evidenceFor, sourceSegments } from "@/lib/evidence";
 import { LANGUAGES, languageName, MAX_PROMPT, proseLines } from "@/lib/text";
 import { DownloadIcon, PlayIcon, StopIcon } from "./icons";
@@ -114,6 +115,16 @@ function SourceReview({ item, artifact }: { item: Item; artifact: Artifact }) {
               ) : (
                 <p className="break-words text-amber">Not found in the source - check this before relying on it.</p>
               )}
+              {m.amounts.length > 0 && (
+                <p className="break-words text-muted">
+                  {m.amounts.map((a, j) => `${a} (${m.amountsVerified[j] ? "in source" : "not in source"})`).join(", ")}
+                </p>
+              )}
+              {m.identifiers.length > 0 && (
+                <p className="break-words text-muted">
+                  {m.identifiers.map((id) => `${id} (${item.extract.includes(id) ? "in source" : "not in source"})`).join(", ")}
+                </p>
+              )}
             </div>
           ))}
           <p className="pt-1 text-muted">The full extract, as the reader got it:</p>
@@ -200,6 +211,14 @@ function Exports({ item }: { item: Item }) {
   const action = "t-press flex h-10 shrink-0 items-center gap-2 rounded-control bg-control px-4 hover:bg-control-hover";
   const ics = icsFor(draft.title, draft.body);
   if (!ics && !draft.body.trim()) return null;
+  const made = evidenceFor(draft.body, item.extract);
+  const provenance = provenanceFor({
+    reading: item.by,
+    unverifiedCount: made.filter((m) => m.status === "unverified").length,
+    actionCount: made.length,
+    coverage: item.note ? [item.note] : [],
+    approved: item.status === "Approved",
+  });
   return (
     <div className="relative">
       <button type="button" onClick={() => setMore(!more)} aria-expanded={more} className={action}>
@@ -213,7 +232,7 @@ function Exports({ item }: { item: Item }) {
           {csvFor(draft.body) && (
             <button type="button" onClick={() => save(exportName(draft.title, "csv"), csvFor(draft.body), "text/csv")} className="t-press rounded-control px-3 py-2 text-left text-small text-bone hover:bg-control-hover">Table .csv</button>
           )}
-          <button type="button" onClick={() => save(exportName(draft.title, "json"), jsonFor(draft.title, draft.body), "application/json")} className="t-press rounded-control px-3 py-2 text-left text-small text-bone hover:bg-control-hover">Data .json</button>
+          <button type="button" onClick={() => save(exportName(draft.title, "json"), jsonFor(draft.title, draft.body, provenance), "application/json")} className="t-press rounded-control px-3 py-2 text-left text-small text-bone hover:bg-control-hover">Data .json</button>
           <a href={mailtoFor(draft.title, draft.body)} className="t-press rounded-control px-3 py-2 text-left text-small text-bone hover:bg-control-hover">Email draft</a>
         </div>
       )}
