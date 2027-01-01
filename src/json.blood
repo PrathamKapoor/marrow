@@ -32,13 +32,107 @@ priv fn json_hex_digit(n: u32) -> u8 {
     "0123456789abcdef".byte(n.to_u64())
 }
 
+/// What an export can honestly say about where a draft came from, and how much of it the source
+/// backs, as opposed to what the draft says.
+///
+/// The point is to let a reader tell a model's words from the document's. `drafted_by` is carried
+/// only when the store recorded it, so an unknown model stays unknown rather than being guessed
+/// from a default. The `checks` counts come from the same `evidence_for` the review view uses, so
+/// the file cannot disagree with what the app showed. No request ids, prompts, paths or provider
+/// bodies are carried: they say nothing about the draft and do not belong in a file the reader may
+/// forward. There is deliberately no `mock` flag — this build's providers are the live interfaces,
+/// and fixtures exist only inside the tests, so nothing here could truthfully report one.
+pub struct Provenance {
+    /// The model the store named as the writer, or `None` when it was not recorded.
+    pub drafted_by: Option<str>,
+    /// The language this draft is shown in, when a translation was chosen. The store keeps no
+    /// separate record of the document's own language, so this is never labelled as that.
+    pub shown_language: Option<str>,
+    /// Whether a source document was kept at all, so "checked against the source" cannot be read
+    /// as a claim about a document that was never there, and how many passages it was divided into.
+    pub has_source: bool,
+    pub source_segments: u64,
+    /// How many action lines this draft has, and how many of them the source supports.
+    pub actions: u64,
+    pub supported: u64,
+    /// Money amounts and references named by the draft, and how many appear verbatim in the source.
+    pub amounts: u64,
+    pub amounts_verified: u64,
+    pub references: u64,
+    pub references_verified: u64,
+}
+
+/// The provenance block, as JSON. Absent facts are stated as absent (`null`), never as an empty
+/// string a reader could mistake for a value.
+priv fn provenance_json(made: Provenance) -> str {
+    let has_source = if made.has_source { "true" } else { "false" }
+    "{\"schema\":${EXPORT_SCHEMA},\"model\":${optional_json(made.drafted_by)},\"shown_language\":${optional_json(made.shown_language)},\"source\":{\"present\":$has_source,\"segments\":${made.source_segments}},\"checks\":{\"actions\":${made.actions},\"supported\":${made.supported},\"amounts\":${made.amounts},\"amounts_verified\":${made.amounts_verified},\"references\":${made.references},\"references_verified\":${made.references_verified}}}"
+}
+
+/// The provenance facts for one draft, computed from its own extract so the file and the on-screen
+/// review cannot drift apart.
+pub fn provenance_of(item: Item) -> Provenance {
+    let extract = match item.doc_extract {
+        .Some(text) => text.clone()
+        .None => "".clone()
+    }
+    let present = !extract.trim().is_empty()
+    let segments = source_segments(extract)
+    let found = evidence_for(item.draft_body, extract)
+    let actions = found.len()
+    let supported: u64 = 0
+    let amounts: u64 = 0
+    let amounts_verified: u64 = 0
+    let references: u64 = 0
+    let references_verified: u64 = 0
+    for action in found {
+        if action.supported { supported += 1 }
+        let pairs = min_pair(action.amounts.len(), action.amounts_verified.len())
+        for i in 0..pairs {
+            amounts += 1
+            if action.amounts_verified[i] { amounts_verified += 1 }
+        }
+        for identifier in action.identifiers {
+            references += 1
+            if extract.contains(identifier) { references_verified += 1 }
+        }
+    }
+    Provenance {
+        drafted_by: item.drafted_by.clone(),
+        // The language the draft is *shown* in, when a translation was chosen. The store keeps no
+        // separate language for the document itself, so calling it that would claim knowledge it
+        // does not have.
+        shown_language: match item.translation { .Some(t) => .Some(t.lang.clone()), .None => .None },
+        has_source: present,
+        source_segments: segments.len(),
+        actions,
+        supported,
+        amounts,
+        amounts_verified,
+        references,
+        references_verified,
+    }
+}
+
+/// The shorter of two lengths, so a pair of lists is walked without stepping past either.
+priv fn min_pair(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+priv fn optional_json(given: Option<str>) -> str {
+    match given {
+        .Some(text) => "\"${json_str(text)}\""
+        .None => "null".clone()
+    }
+}
+
 /// The whole approved draft as schema-version 2 JSON. `actions` carry a `date` only when the source
 /// states one certainly (the shared `date_read` model); an uncertain action keeps its words and
 /// says why in `date_note`, and an undated action carries no date at all. Every word the document
-/// wrote is preserved, so a reader can always check the export against the source.
-pub fn json_for(title: str, body: str) -> str {
+/// wrote is preserved, so a reader can always check the export against the source. `provenance`
+/// says where the words came from; it is `None` only for a caller that has no such facts, which a
+/// real export never is.
+pub fn json_for(title: str, body: str, provenance: Option<Provenance>) -> str {
     let made: u64 = 0
-    let out: str = "{\"schema\":2,\"title\":\"${json_str(title)}\",\"actions\":["
+    let out: str = "{\"schema\":${EXPORT_SCHEMA},\"title\":\"${json_str(title)}\",\"actions\":["
     for line in body.split("\n") {
         let clean = line.trim()
         if clean.is_empty() { continue }
@@ -68,5 +162,7 @@ pub fn json_for(title: str, body: str) -> str {
         out = "${out}${comma}\"${json_str(clean)}\""
         noted = noted + 1
     }
-    "${out}]}"
+    out = "${out}]"
+    if provenance is .Some(facts) { out = "${out},\"provenance\":${provenance_json(facts)}" }
+    "${out}}"
 }

@@ -442,7 +442,7 @@ pub fn export_text(item: Item, format: ExportFormat, now_unix: u64) -> str needs
         .Eml => eml_for(title, body, now_unix)
         .Ics => ics_for(title, body, now_unix)
         .Csv => csv_for(body)
-        .Json => json_for(title, body)
+        .Json => json_for(title, body, .Some(provenance_of(item)))
         .Md => md_for(title, body)
     }
 }

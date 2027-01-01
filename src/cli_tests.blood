@@ -189,7 +189,10 @@ test "export_text routes each format to its serializer with the shown words" {
         assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Eml, 0)? == eml_for("Circular", "1. 3 May 2027: Pay maintenance", 0)
         assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Ics, 0)? == ics_for("Circular", "1. 3 May 2027: Pay maintenance", 0)
         assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Csv, 0)? == csv_for("1. 3 May 2027: Pay maintenance")
-        assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Json, 0)? == json_for("Circular", "1. 3 May 2027: Pay maintenance")
+        // JSON carries provenance, and a real export always has the facts to fill it.
+        let json = export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Json, 0)?
+        assert json == json_for("Circular", "1. 3 May 2027: Pay maintenance", .Some(provenance_of(draft_item(2, title, body, .Approved, .SaveDraft))))
+        assert json.contains("\"provenance\":{")
         assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Md, 0)? == md_for("Circular", "1. 3 May 2027: Pay maintenance")
     }
 }
