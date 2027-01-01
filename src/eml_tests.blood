@@ -13,8 +13,9 @@ priv fn eml_decode_body(message: str) -> str {
     std.text.from_utf8_lossy(raw)
 }
 
-/// Decodes the Subject header's value back to plain text: folded ASCII as-is, adjacent RFC 2047
-/// encoded words joined payload-first and decoded as one base64 string.
+/// Decodes the Subject header's value back to plain text: folded ASCII as-is, each RFC 2047
+/// encoded word base64-decoded independently and the decoded bytes concatenated, so padding
+/// in one word never corrupts the next.
 priv fn eml_decode_subject(message: str) -> str {
     let at = message.find("\r\n\r\n") catch { std.NotFound {} => 0 }
     let head = message[0..at].clone()
@@ -28,8 +29,14 @@ priv fn eml_decode_subject(message: str) -> str {
     }
     let joined = std.text.join(value, "")
     if !joined.starts_with("=?UTF-8?B?") { return joined }
-    let payload = joined.replace("=?UTF-8?B?", "").replace("?=", "")
-    let raw = std.enc.base64_decode_vec(std.bytes.of_str(payload), .Standard) catch { _ => Vec.new<u8>() }
+    let raw: Vec<u8> = []
+    for word in joined.split("=?UTF-8?B?") {
+        if word.is_empty() { continue }
+        let end = word.find("?=") catch { _ => continue }
+        let b64 = word[0..end].clone()
+        let decoded = std.enc.base64_decode_vec(std.bytes.of_str(b64), .Standard) catch { _ => continue }
+        for b in decoded { raw.push(b) }
+    }
     std.text.from_utf8_lossy(raw)
 }
 

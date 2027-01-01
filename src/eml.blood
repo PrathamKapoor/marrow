@@ -118,24 +118,38 @@ priv fn eml_fold_ascii(text: str) -> str {
     std.text.join(parts, "\r\n")
 }
 
-/// The cleaned subject as RFC 2047 encoded words. The base64 payload is chunked on four-character
-/// boundaries — 56 characters on the `Subject:` line, 60 on continuations — so every word stays
-/// within 75 octets, every word also decodes on its own, and the joined payload is the whole
-/// subject back.
+/// The cleaned subject as RFC 2047 encoded words. The UTF-8 bytes are chunked at character
+/// boundaries — 42 bytes on the `Subject:` line, 45 on continuations — so no multi-byte
+/// character is split across two words, and every word decodes to valid UTF-8 on its own.
+/// Each chunk is base64-encoded independently, so the output is RFC 2047-compliant.
 priv fn eml_2047(text: str) -> str {
-    let b64 = eml_b64(std.bytes.of_str(text))
-    if b64.is_empty() { return "" }
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() == 0 { return "" }
     let words: Vec<str> = []
     let at: u64 = 0
-    let take: u64 = 56
-    while at < b64.len() {
-        let end = std.num.min<u64>(at + take, b64.len())
-        let piece = b64[at..end].clone()
+    let max_bytes: u64 = 42
+    while at < bytes.len() {
+        let end = std.num.min<u64>(at + max_bytes, bytes.len())
+        let safe = eml_utf8_boundary(bytes, at, end)
+        let piece = eml_b64(bytes[at..safe])
         words.push("=?UTF-8?B?${piece}?=")
-        at = end
-        take = 60
+        at = safe
+        max_bytes = 45
     }
     std.text.join(words, "\r\n ")
+}
+
+/// Walks back from `end` to the last position where a complete UTF-8 character starts, so a
+/// multi-byte character is never split across two encoded words. A continuation byte is
+/// 0x80–0xBF; a start byte is anything else.
+priv fn eml_utf8_boundary(bytes: [u8], from: u64, end: u64) -> u64 {
+    if end >= bytes.len() { return bytes.len() }
+    if (bytes[end] & 0xC0) != 0x80 { return end }
+    let at = end
+    while at > from && (bytes[at] & 0xC0) == 0x80 {
+        at -= 1
+    }
+    at
 }
 
 /// Zero-padded weekday name: 1970-01-01 was a Thursday, and `(days + 4) % 7` walks Sun..Sat.
