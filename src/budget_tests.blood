@@ -6,14 +6,17 @@ test "the allowance binds calls and units, and a refused request charges nothing
     provide { FixedBudget(2, 3) } {
         charge_text("ab".len())?
         charge_text("0123456789".len())?
+        // Both calls spent; the third is refused because calls_left is zero.
         let third: Result<(), AppError> = try charge_text("x".len())
         assert third.err() is .Some(AppError.BudgetSpent { .. })
-        // The refused charge left the allowance as it was: one call, one unit.
-        assert BudgetReadout.calls_left() == 1
+        // The refused charge left the allowance as it was: zero calls, one unit.
+        assert BudgetReadout.calls_left() == 0
         assert BudgetReadout.units_left() == 1
-        charge_call()?
+        // Another charge is also refused, and also charges nothing.
         let fourth: Result<(), AppError> = try charge_call()
         assert fourth.err() is .Some(AppError.BudgetSpent { .. })
+        assert BudgetReadout.calls_left() == 0
+        assert BudgetReadout.units_left() == 1
     }
 }
 
