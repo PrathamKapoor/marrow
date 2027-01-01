@@ -20,6 +20,23 @@ pub fn main() -> u8 {
             let consent = std.path.join(data_dir, CONSENT_FILE)
             match command {
                 .Ui => {
+                    // On Linux without a display, say what to use instead before checking the key,
+                    // so a headless machine gets the web-app pointer, not a key complaint.
+                    if os is .Linux {
+                        let display = std.sys.Env.var("DISPLAY")
+                        if display is .None {
+                            std.sys.Stdio.eprintln(NO_WINDOW)
+                            return 2
+                        }
+                        let .Some(d) = display else {
+                            std.sys.Stdio.eprintln(NO_WINDOW)
+                            return 2
+                        }
+                        if d == "" {
+                            std.sys.Stdio.eprintln(NO_WINDOW)
+                            return 2
+                        }
+                    }
                     let .Some(key) = Secrets.sarvam_key() else {
                         std.sys.Stdio.eprintln("SARVAM_API_KEY is not set")
                         return 2
