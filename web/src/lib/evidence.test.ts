@@ -15,9 +15,9 @@ const draft = `1. 15 January 2027: Pay maintenance of Rs. 6,200
 3. 31 January 2027: Submit Form B
 4. 5 March 2027: Repaint the whole building`;
 
-test("an invented amount is named as unverified even when the action is supported", () => {
+test("an invented amount is named as unverified even when the action is relevant", () => {
   const made = evidenceFor("1. 15 January 2027: Pay maintenance of Rs. 9,999", extract);
-  assert.equal(made[0].status, "supported", "the words match, the money does not");
+  assert.equal(made[0].status, "relevant", "the words match, the money does not");
   assert.deepEqual(made[0].amounts, ["Rs. 9,999"]);
   assert.deepEqual(made[0].amountsVerified, [false], "Rs. 9,999 appears nowhere in the source");
 });
@@ -71,7 +71,7 @@ test("an extract with no blank lines is split by line, so coverage means somethi
   assert.equal(made[2].text, "15 January 2027: store water");
   // A sourced line still finds its own line, and only that line.
   const found = evidenceFor("1. 20 January 2027: pay Rs 7,500", page);
-  assert.equal(found[0].status, "supported");
+  assert.equal(found[0].status, "relevant");
   assert.deepEqual(found[0].segments.map((s) => s.index), [3]);
 });
 
@@ -81,25 +81,25 @@ test("an extract that does have blank lines keeps them as the paragraph breaks",
   assert.equal(made[0].text, "One line still the first block");
 });
 
-test("sourced actions are supported with their segments; invented ones stay unverified", () => {
+test("sourced actions are relevant with their segments; invented ones stay unverified", () => {
   const made = evidenceFor(draft, extract);
   assert.equal(made.length, 4);
-  assert.equal(made[0].status, "supported");
+  assert.equal(made[0].status, "relevant");
   assert.ok(made[0].segments.some((s) => s.text.includes("Rs. 6,200")));
   assert.deepEqual(made[0].amounts, ["Rs. 6,200"]);
   assert.deepEqual(made[0].dates, [20270115]);
-  assert.equal(made[1].status, "supported");
-  assert.equal(made[2].status, "supported");
+  assert.equal(made[1].status, "relevant");
+  assert.equal(made[2].status, "relevant");
   // No page, paragraph or passage of the repainting line exists in the source.
   assert.equal(made[3].status, "unverified");
   assert.deepEqual(made[3].segments, []);
 });
 
-test("a Marathi action is supported by its Marathi source words", () => {
+test("a Marathi action is relevant by its Marathi source words", () => {
   const marathi = `1. 15 जानेवारी 2027: देखभाल शुल्क ६,२०० रुपये भरा`;
   const src = "देखभाल शुल्क ६,२०० रुपये १५ जानेवारी २०२७ रोजी आत असावे.";
   const made = evidenceFor(marathi, src);
-  assert.equal(made[0].status, "supported");
+  assert.equal(made[0].status, "relevant");
 });
 
 test("an ambiguous date never claims support through a guess", () => {

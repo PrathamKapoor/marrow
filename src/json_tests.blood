@@ -56,7 +56,8 @@ test "provenance names the recorded model, or says plainly that none was recorde
         has_source: false,
         source_segments: 0,
         actions: 1,
-        supported: 0,
+        relevant: 0,
+        facts_verified: 0,
         amounts: 0,
         amounts_verified: 0,
         references: 0,
@@ -71,7 +72,8 @@ test "provenance names the recorded model, or says plainly that none was recorde
         has_source: false,
         source_segments: 0,
         actions: 1,
-        supported: 0,
+        relevant: 0,
+        facts_verified: 0,
         amounts: 0,
         amounts_verified: 0,
         references: 0,
@@ -89,7 +91,8 @@ test "provenance says whether a source was there, so support cannot be implied w
         has_source: true,
         source_segments: 12,
         actions: 1,
-        supported: 1,
+        relevant: 1,
+        facts_verified: 1,
         amounts: 1,
         amounts_verified: 1,
         references: 1,
@@ -97,14 +100,15 @@ test "provenance says whether a source was there, so support cannot be implied w
         journal_verified: true,
     }))
     assert with_source.contains("\"source\":{\"present\":true,\"segments\":12}")
-    assert with_source.contains("\"checks\":{\"actions\":1,\"supported\":1,\"amounts\":1,\"amounts_verified\":1,\"references\":1,\"references_verified\":1}")
+    assert with_source.contains("\"checks\":{\"actions\":1,\"relevant\":1,\"facts_verified\":1,\"amounts\":1,\"amounts_verified\":1,\"references\":1,\"references_verified\":1}")
     let no_source = json_for("T", "1. Pay", .Some(Provenance {
         drafted_by: .None,
         shown_language: .None,
         has_source: false,
         source_segments: 0,
         actions: 1,
-        supported: 0,
+        relevant: 0,
+        facts_verified: 0,
         amounts: 0,
         amounts_verified: 0,
         references: 0,
@@ -127,7 +131,8 @@ test "the language a draft is shown in is carried, and never called the document
         has_source: true,
         source_segments: 3,
         actions: 1,
-        supported: 0,
+        relevant: 0,
+        facts_verified: 0,
         amounts: 0,
         amounts_verified: 0,
         references: 0,
@@ -154,7 +159,7 @@ test "the counts in the file are the ones the review view showed" {
     assert facts.has_source
     assert facts.source_segments == 2
     assert facts.actions == 2
-    assert facts.supported == 2
+    assert facts.relevant == 2
     // The meeting's amount and reference are the invented ones.
     assert facts.amounts == 1 && facts.amounts_verified == 0
     assert facts.references == 1 && facts.references_verified == 0
@@ -162,7 +167,7 @@ test "the counts in the file are the ones the review view showed" {
     let shown = review_text(1, .Approved, "Circular", draft, extract)
     assert shown.contains("Read against 2 paragraph(s) of the source.")
     let json = json_for("Circular", draft, .Some(facts))
-    assert json.contains("\"supported\":2")
+    assert json.contains("\"relevant\":2")
     assert json.contains("\"amounts_verified\":0")
 }
 
@@ -174,7 +179,7 @@ test "a draft captured from a prompt has no source, and the file says so" {
     }
     let facts = provenance_of(item, "Note", "1. Pay the levy", true)
     assert !facts.has_source && facts.source_segments == 0
-    assert facts.actions == 1 && facts.supported == 0
+    assert facts.actions == 1 && facts.relevant == 0
 }
 
 test "provenance is computed from the shown translation, not the original draft body" {
@@ -240,7 +245,8 @@ test "a legacy approval without a journal binding is not represented as verified
     // A journal-verified approval says true.
     let verified = json_for("Bill", "1. 5 January 2027: Pay Rs 500", .Some(Provenance {
         drafted_by: .None, shown_language: .None, has_source: true, source_segments: 1,
-        actions: 1, supported: 1, amounts: 1, amounts_verified: 1,
+        actions: 1, relevant: 1,
+        facts_verified: 1, amounts: 1, amounts_verified: 1,
         references: 0, references_verified: 0, journal_verified: true,
     }))
     assert verified.contains("\"journal_verified\":true")

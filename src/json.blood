@@ -54,7 +54,8 @@ pub struct Provenance {
     pub source_segments: u64,
     /// How many action lines this draft has, and how many of them the source supports.
     pub actions: u64,
-    pub supported: u64,
+    pub relevant: u64,
+    pub facts_verified: u64,
     /// Money amounts and references named by the draft, and how many appear verbatim in the source.
     pub amounts: u64,
     pub amounts_verified: u64,
@@ -71,7 +72,7 @@ pub struct Provenance {
 priv fn provenance_json(made: Provenance) -> str {
     let has_source = if made.has_source { "true" } else { "false" }
     let journal = if made.journal_verified { "true" } else { "false" }
-    "{\"schema\":${EXPORT_SCHEMA},\"model\":${optional_json(made.drafted_by)},\"shown_language\":${optional_json(made.shown_language)},\"source\":{\"present\":$has_source,\"segments\":${made.source_segments}},\"checks\":{\"actions\":${made.actions},\"supported\":${made.supported},\"amounts\":${made.amounts},\"amounts_verified\":${made.amounts_verified},\"references\":${made.references},\"references_verified\":${made.references_verified}},\"journal_verified\":$journal}"
+    "{\"schema\":${EXPORT_SCHEMA},\"model\":${optional_json(made.drafted_by)},\"shown_language\":${optional_json(made.shown_language)},\"source\":{\"present\":$has_source,\"segments\":${made.source_segments}},\"checks\":{\"actions\":${made.actions},\"relevant\":${made.relevant},\"facts_verified\":${made.facts_verified},\"amounts\":${made.amounts},\"amounts_verified\":${made.amounts_verified},\"references\":${made.references},\"references_verified\":${made.references_verified}},\"journal_verified\":$journal}"
 }
 
 /// The provenance facts for one draft, computed from the exact content being exported — the shown
@@ -89,13 +90,15 @@ pub fn provenance_of(item: Item, title: str, body: str, journal_verified: bool) 
     let segments = source_segments(extract)
     let found = evidence_for(body, extract)
     let actions = found.len()
-    let supported: u64 = 0
+    let relevant: u64 = 0
+    let facts_verified: u64 = 0
     let amounts: u64 = 0
     let amounts_verified: u64 = 0
     let references: u64 = 0
     let references_verified: u64 = 0
     for action in found {
-        if action.supported { supported += 1 }
+        if action.relevant { relevant += 1 }
+        if action.facts_verified { facts_verified += 1 }
         let pairs = min_pair(action.amounts.len(), action.amounts_verified.len())
         for i in 0..pairs {
             amounts += 1
@@ -115,7 +118,8 @@ pub fn provenance_of(item: Item, title: str, body: str, journal_verified: bool) 
         has_source: present,
         source_segments: segments.len(),
         actions,
-        supported,
+        relevant,
+        facts_verified,
         amounts,
         amounts_verified,
         references,

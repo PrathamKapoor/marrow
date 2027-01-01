@@ -1,18 +1,23 @@
 /// What the source document actually supports about a draft, stated honestly. A segment is a
 /// paragraph of the extracted text, counted from zero; nothing here invents page numbers, page
-/// ranges or confidence scores, because the extract carries none. An action whose words appear
-/// in the source is "supported"; anything else stays visibly "unverified". Mirrors
-/// web/src/lib/evidence.ts: the data model a native source-review view would show (the GUI is
-/// D-016-blocked, so this is the state machine plus its tests).
+/// ranges or confidence scores, because the extract carries none. An action whose words overlap
+/// with a source passage is "relevant" — the passage discusses something related — but that is
+/// not the same as "verified": each amount, date and identifier the action names must appear
+/// verbatim in the source before the claim is verified, and a word overlap alone never proves an
+/// entire obligation. Mirrors web/src/lib/evidence.ts.
 namespace marrow
 
 pub struct Segment { pub index: u64, pub text: str }
 
 pub struct ActionEvidence {
     pub what: str,
-    /// The action's words are covered by some source paragraph, or its clear date appears there.
-    pub supported: bool,
-    /// Source segments whose words support this action, best first.
+    /// The action's words overlap with some source passage (≥2 significant words), or its clear
+    /// date appears in a supporting passage. This is passage relevance, not factual verification.
+    pub relevant: bool,
+    /// Whether every amount, identifier and certain date the action names appears verbatim in the
+    /// source. A relevant action with a wrong amount is not verified.
+    pub facts_verified: bool,
+    /// Source segments whose words overlap with this action, best first.
     pub segments: Vec<Segment>,
     /// The dates the action names, certain ones only, as yyyymmdd.
     pub dates: Vec<u64>,
@@ -166,9 +171,17 @@ pub fn evidence_for(draft: str, extract: str) -> Vec<ActionEvidence> {
         let identifiers = ev_identifiers_in(what)
         let dated = dates.len() > 0 && ev_dated_in_supporting(segments, dates[0], what)
         let ranked = ev_rank_segments(what, segments)
+        let relevant = ranked.len() > 0 || dated
+        // Facts are verified only when every named amount and identifier appears verbatim. A
+        // relevant action with an invented amount is not verified — word overlap does not prove
+        // the money is right.
+        let all_amounts_ok = amounts.is_empty() || amounts_verified.all { ok => ok }
+        let all_refs_ok = identifiers.all { id => extract.contains(id) }
+        let facts_verified = relevant && all_amounts_ok && all_refs_ok
         out.push(ActionEvidence {
             what,
-            supported: ranked.len() > 0 || dated,
+            relevant,
+            facts_verified,
             segments: ranked,
             dates,
             amounts,

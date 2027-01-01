@@ -215,10 +215,17 @@ pub fn review_text(id: i64, status: Status, title: str, body: str, extract: str)
     for action in found {
         lines.push("")
         lines.push("- ${action.what}")
-        if action.supported {
-            lines.push("  Support: the source covers this. See paragraph(s) ${segment_numbers(action.segments)}.")
+        if action.relevant && action.facts_verified {
+            lines.push("  A relevant passage was found, and every amount and reference appears in the source.")
+        } else if action.relevant {
+            lines.push("  A relevant passage was found, but some claims below are not in the source. Check them before approving.")
         } else {
-            lines.push("  Support: not found in the source. Check this against the document before approving.")
+            lines.push("  No matching passage was found in the source. Check this against the document before approving.")
+        }
+        if !action.segments.is_empty() {
+            let first = action.segments[0]
+            let excerpt = if first.text.len() > 120 { "${first.text[0..117]}..." } else { first.text.clone() }
+            lines.push("  Source, paragraph ${first.index + 1}: ${excerpt}")
         }
         if !action.amounts.is_empty() {
             let seen: Vec<str> = []

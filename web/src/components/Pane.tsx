@@ -110,8 +110,11 @@ function SourceReview({ item, artifact }: { item: Item; artifact: Artifact }) {
           {made.map((m, i) => (
             <div key={i} className="space-y-1">
               <p className="break-words">{m.what}</p>
-              {m.status === "supported" ? (
-                m.segments.slice(0, 1).map((s) => <p key={s.index} className="break-words text-muted">Source, paragraph {s.index + 1}: {s.text}</p>)
+              {m.status === "relevant" ? (
+                <>
+                  {m.segments.slice(0, 1).map((s) => <p key={s.index} className="break-words text-muted">Source, paragraph {s.index + 1}: {s.text}</p>)}
+                  {!m.factsVerified && <p className="break-words text-amber">Some claims are not in the source - check them before approving.</p>}
+                </>
               ) : (
                 <p className="break-words text-amber">Not found in the source - check this before relying on it.</p>
               )}

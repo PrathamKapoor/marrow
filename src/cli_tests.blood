@@ -325,17 +325,19 @@ test "the review names what the source covers, and flags what it does not" {
     // The extract is described honestly: paragraph positions, not pages, and not exhaustive.
     assert shown.contains("positions in the extracted text, not page numbers")
     assert shown.contains("may be partial")
-    // The supported action is marked supported and points at paragraph numbers. The list marker
-    // is the draft's structure, not the action's words, so the review shows the action itself.
+    // A relevant and verified action is marked as such, and the source excerpt is shown — not
+    // just a paragraph number. The list marker is the draft's structure, not the action's words,
+    // so the review shows the action itself.
     assert shown.contains("- 15 January 2027: Pay maintenance of Rs. 6,200 to A/c 4471")
-    assert shown.contains("Support: the source covers this.")
+    assert shown.contains("every amount and reference appears in the source")
+    assert shown.contains("Source, paragraph")
     assert shown.contains("Rs. 6,200 (in source)")
     assert shown.contains("A/c 4471 (in source)")
     // A reference the source does not contain is called out rather than trusted.
     assert shown.contains("Form C (not in source)")
     // An amount the source never states is the invented detail this must catch.
     assert shown.contains("Rs. 9,900 (not in source)")
-    assert shown.contains("not found in the source")
+    assert shown.contains("some claims below are not in the source")
 }
 
 test "a draft with no source document says so instead of faking agreement" {
@@ -343,13 +345,13 @@ test "a draft with no source document says so instead of faking agreement" {
     assert shown.contains("No source document was kept")
     assert shown.contains("the model's own words")
     // No paragraph count, no support verdict: there is nothing to compare against.
-    assert !shown.contains("Support:")
+    assert !shown.contains("relevant passage")
 }
 
 test "a draft with no action lines is not presented as verified" {
     let shown = review_text(2, .Pending, "Letter", "Dear Secretary, thank you.", "Some source text about a notice.")
     assert shown.contains("no action lines to check")
-    assert !shown.contains("Support: the source covers this.")
+    assert !shown.contains("relevant passage")
 }
 
 test "certain dates only, so the review never shows a guessed one" {
@@ -364,9 +366,9 @@ test "the review reads a real stored extract back to the reader" {
     let extract = "Gulmohar Court Residents' Society\n\nThere will be no water supply on 16 January 2027 from 9:00 am to 5:00 pm.\n\n20 January 2027: last day to pay the maintenance of Rs 7,500, by UPI or by cheque."
     let draft = "1. 16 January 2027: no water supply from 9:00 am to 5:00 pm\n2. 20 January 2027: last day to pay the maintenance of Rs 7,500, by UPI"
     let shown = review_text(7, .Pending, "Circular", draft, extract)
-    // Both actions are sourced, and the reader is told which paragraphs.
+    // Both actions are sourced, and the reader sees the source excerpt with its paragraph.
     assert shown.contains("Read against 3 paragraph(s) of the source.")
-    assert shown.contains("See paragraph(s) 2")
+    assert shown.contains("Source, paragraph")
     assert shown.contains("Rs 7,500 (in source)")
     // Prose around a keyword never comes back as a reference.
     assert !shown.contains("References: nough")

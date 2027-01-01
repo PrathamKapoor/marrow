@@ -1,7 +1,9 @@
 /** What the source document actually supports about a draft, stated honestly. A segment is a
     paragraph of the extracted text, counted from zero; nothing here invents page numbers, page
-    ranges or confidence scores, because the extract carries none. An action whose words appear in
-    the source is "supported"; anything else is "unverified" and stays visibly so. */
+    ranges or confidence scores, because the extract carries none. An action whose words overlap
+    with a source passage is "relevant" — the passage discusses something related — but that is
+    not the same as "verified": each amount, date and identifier must appear verbatim before a
+    claim is verified, and a word overlap alone never proves an entire obligation. */
 
 import { stated } from "./dates.ts";
 import { proseLines } from "./text.ts";
@@ -24,11 +26,14 @@ export function sourceSegments(extract: string): Segment[] {
     .map((text, index) => ({ index, text }));
 }
 
-export type EvidenceStatus = "supported" | "unverified";
+export type EvidenceStatus = "relevant" | "unverified";
 
 export type ActionEvidence = {
   what: string;
   status: EvidenceStatus;
+  /** Whether every amount, identifier and certain date the action names appears verbatim in the
+      source. A relevant action with a wrong amount is not verified. */
+  factsVerified: boolean;
   /** Source segments whose words support this action, best first. */
   segments: Segment[];
   /** The dates the action names, as yyyymmdd, certain ones only. */
@@ -105,7 +110,10 @@ export function evidenceFor(draft: string, extract: string): ActionEvidence[] {
       .toSorted((a, b) => b.hits - a.hits)
       .map((r) => r.segment);
     const supported = ranked.length > 0 || (dates.length > 0 && segments.some((s) => stated(s.text).some((d) => d.key === dates[0] && d.form === "clear")));
-    out.push({ what: line.text, status: supported ? "supported" : "unverified", segments: ranked.slice(0, 3), dates, amounts, amountsVerified, identifiers });
+    const allAmountsOk = amounts.length === 0 || amountsVerified.every((ok) => ok);
+    const allRefsOk = identifiers.every((id) => extract.includes(id));
+    const factsVerified = supported && allAmountsOk && allRefsOk;
+    out.push({ what: line.text, status: supported ? "relevant" : "unverified", factsVerified, segments: ranked.slice(0, 3), dates, amounts, amountsVerified, identifiers });
   }
   return out;
 }
