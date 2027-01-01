@@ -1,7 +1,7 @@
 /// Command-line parsing, kept apart from `main` so it can be tested without a host.
 namespace marrow
 
-pub const USAGE: str = "usage: marrow [ui] | capture [--file <path>] \"<prompt>\" | speak <id> [--lang <code>] | pulse --dir <path> | list | approve <id> | skip <id> | undo <id> | forget <id> | forget all | agree | revoke | export <id> eml|ics|csv|json|md"
+pub const USAGE: str = "usage: marrow [ui] | capture [--file <path>] \"<prompt>\" | speak <id> [--lang <code>] | pulse --dir <path> | list | approve <id> | skip <id> | undo <id> | forget <id> | forget all [--yes] | agree | revoke | export <id> eml|ics|csv|json|md"
 
 /// The five formats an approved draft can be serialized as. Closed so a new serializer is added
 /// here once, and the parser, the dispatcher and the serializer switch all stay in step.
@@ -21,7 +21,7 @@ pub enum Command {
     Forget { id: i64 },
     /// Deletes the whole store: every item, the journal and the consent record. Drafts an
     /// approval already wrote stay on disk.
-    ForgetAll,
+    ForgetAll { confirmed: bool },
     /// Records the agreement that lets provider requests leave the device.
     Agree,
     /// Deletes the agreement, so nothing can leave the device until `agree` runs again.
@@ -41,7 +41,8 @@ pub fn parse_command(args: [str]) -> Option<Command> {
     if args.len() == 1 && args[0] == "list" { return .Some(Command.List) }
     if args.len() == 1 && args[0] == "agree" { return .Some(Command.Agree) }
     if args.len() == 1 && args[0] == "revoke" { return .Some(Command.Revoke) }
-    if args.len() == 2 && args[0] == "forget" && args[1] == "all" { return .Some(Command.ForgetAll) }
+    if args.len() == 2 && args[0] == "forget" && args[1] == "all" { return .Some(Command.ForgetAll { confirmed: false }) }
+    if args.len() == 3 && args[0] == "forget" && args[1] == "all" && args[2] == "--yes" { return .Some(Command.ForgetAll { confirmed: true }) }
     if args.len() == 4 && args[0] == "capture" && args[1] == "--file" && !args[2].is_empty() {
         return capture_command(args[3], .Some(args[2].clone()))
     }
@@ -253,9 +254,31 @@ pub fn run_revoke(data_dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
 
 /// Deletes the whole store: the queue with its journal and undo records, and the consent record.
 /// The drafts an approval already wrote stay on disk, because deleting a queue row is not a file
-/// operation — the reader deletes those like any other file of theirs.
-pub fn run_forget_all(data_dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+/// operation — the reader deletes those like any other file of theirs. Refuses unless `confirmed`
+/// is true, so the irreversible bulk deletion needs an explicit `--yes`. Before deleting, it
+/// checks the journal for unfinished approvals through the `Db` capability — the same protection
+/// the per-item forget has — so an open intent that could reconcile an external file change is
+/// never destroyed. A store with no database file skips the journal check (nothing to forget).
+pub fn run_forget_all(data_dir: str, confirmed: bool) -> u8 needs { Db, std.sys.Fs, std.sys.Stdio } {
     try {
+        if !confirmed {
+            say("This deletes the whole store: every item, the journal and the consent record.\nRun `marrow forget all --yes` to confirm.\n")?
+            return 2
+        }
+        let db_path = std.path.join(data_dir, DB_FILE)
+        if path_kind(db_path)? is .File {
+            // A corrupted or non-SQLite file at the database path has no readable journal, so it
+            // is safe to delete — the check only refuses when open approvals can be read.
+            let open: Result<Vec<JournalEntry>, AppError> = try Db.journal_open_all()
+            match move open {
+                .Ok(entries) => {
+                    if !entries.is_empty() {
+                        fail AppError.Stuck { id: entries[0].item_id, detail: "an approval is unfinished; run marrow list to resolve it before forgetting everything" }
+                    }
+                }
+                .Err(_) => {}
+            }
+        }
         for name in [DB_FILE, "${DB_FILE}-wal", "${DB_FILE}-shm", CONSENT_FILE] {
             let path = std.path.join(data_dir, name)
             let kind = path_kind(path)?

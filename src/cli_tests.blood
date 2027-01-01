@@ -22,7 +22,8 @@ test "parse_command accepts each mode" {
     assert parse_command(["pulse", "--dir", "~/Down loads"]) == .Some(Command.Pulse { dir: "~/Down loads" })
     assert parse_command(["agree"]) == .Some(Command.Agree)
     assert parse_command(["revoke"]) == .Some(Command.Revoke)
-    assert parse_command(["forget", "all"]) == .Some(Command.ForgetAll)
+    assert parse_command(["forget", "all"]) == .Some(Command.ForgetAll { confirmed: false })
+    assert parse_command(["forget", "all", "--yes"]) == .Some(Command.ForgetAll { confirmed: true })
     assert parse_command(["export", "7", "eml"]) == .Some(Command.Export { id: 7, format: ExportFormat.Eml })
     assert parse_command(["export", "7", "ics"]) == .Some(Command.Export { id: 7, format: ExportFormat.Ics })
     assert parse_command(["export", "7", "csv"]) == .Some(Command.Export { id: 7, format: ExportFormat.Csv })
@@ -52,17 +53,41 @@ test "parse_command refuses malformed input" {
     assert parse_command(["export"]) is .None && parse_command(["export", "7"]) is .None && parse_command(["export", "7", "eml", "x"]) is .None
 }
 
+test "forget all without --yes refuses and deletes nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture, DbLive("/data/marrow.db") } {
+        std.sys.Fs.make_dir_all("/data")?
+        std.sys.write_text("/data/marrow.db", "db")?
+        assert run_forget_all("/data", false) == 2
+        assert std.sys.Fs.stat("/data/marrow.db")?.len == 2
+    }
+}
+
 test "forget all removes the store, its sidecars and the consent record" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture, DbLive("/data/marrow.db") } {
+        std.sys.Fs.make_dir_all("/data")?
         std.sys.write_text("/data/marrow.db", "db")?
         std.sys.write_text("/data/marrow.db-wal", "wal")?
         std.sys.write_text("/data/consent.json", "{}\n")?
+        std.sys.Fs.make_dir_all("/data/drafts")?
         std.sys.write_text("/data/drafts/kept.md", "kept")?
-        assert run_forget_all("/data") == 0
+        assert run_forget_all("/data", true) == 0
         assert std.sys.Fs.stat("/data/drafts/kept.md")?.len == 4
         for gone in ["/data/marrow.db", "/data/marrow.db-wal", "/data/consent.json"] {
             assert path_kind(gone)? is .Nothing
         }
+    }
+}
+
+test "forget all refuses while an approval is unfinished" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture, DbLive("/data/marrow.db") } {
+        std.sys.Fs.make_dir_all("/data")?
+        let id = Db.insert_item(NewItem { source: .Capture, raw_input: "x", doc_extract: .None, source_path: .None, draft_title: "Note", draft_body: "Body", action: .SaveDraft })?
+        let dst = FileOp { op_type: "save_draft", src_path: "", dst_path: "/data/drafts/1-note.md" }
+        let _ = Db.begin_approval(id, dst, .Approved, 0, "hash", 4)?
+        assert run_forget_all("/data", true) == 1
+        assert path_kind("/data/marrow.db")? is .File
+        let stderr = std.sys.Stdio.Capture.stderr_text()?
+        assert stderr.contains("Stuck")
     }
 }
 
