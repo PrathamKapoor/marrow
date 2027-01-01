@@ -1,22 +1,23 @@
 # Marrow contribution — handoff
 
-Updated: 2027-01-01 05:30 IST · Branch published to the contributor's fork at HEAD `6c9dcb1`,
-on `contrib/marrow-trust-and-actions`, nothing pushed to upstream. Landed in order: .eml
-serializer + tests (57e2242/7e91b8d), consent gate + record + `marrow agree|revoke`
-(c8045c7/62ef8ea), provider request budget (4384deb), source-review evidence model (6463efd),
-`Secrets` adapter (59bc742), `marrow forget all` (4be8c63), `marrow export <id> eml|ics|csv|json|md`
-(f9a44b5), CI version-alignment to Blood 0.0.28 + Windows VM exit-code fix (6c9dcb1). `blood check`
-0 errors; Windows VM 45 passed / 0 failed; web 62/62 + tsc clean + build OK. CI run 53091933122:
-Web ✓, Windows ✓, macOS ✗ (17 native test failures), Ubuntu ✗ (same 17). The 17 failures are tests
-that PASS on the VM engine but FAIL on native — the VM does not faithfully simulate shared-state
-mutations (mutex decrements) or platform-sensitive string/date arithmetic, so test assertions that
-are wrong (e.g. budget_tests:12 expects calls_left==1 after 2 charges from FixedBudget(2,3)) pass on
-the VM and fail on native. These need a macOS/Linux native development environment to fix and verify
-locally; the CI is now the verification path. The provider boundary is compile-enforced: every Live
-provider layer needs `{ Consent, Budget }`; charge points are sarvam `json_post`, docai
-`upload_request`/`plain_get`, saaras `send_recording`. The five serializers are now reachable from
-the CLI; export is a local read (no consent, no budget, nothing written or sent) gated on an
-approved SaveDraft. Next: fix the 17 native test failures on macOS/Linux; then the owner decisions
+Updated: 2027-01-01 07:00 IST · Native regression recovery campaign complete at HEAD `a08348d`,
+on `contrib/marrow-trust-and-actions`, published to the fork. The 17 native test failures found in
+the first CI run are all fixed: bulk-forget recovery protection (9ab1cde), budget accounting
+(3fbb3e2), CSV header framing + formula-guard + Unicode (8816f85/9720cc9), ICS escape + numeric
+dates + DTSTAMP + UID (db168fe/2c15bc3/cd31bff/ea1b344), evidence Unicode preservation +
+case-insensitive keywords + verification correctness (8b119d2/4c4b48f), consent directory creation
+(bcd48ca), Saaras signed-link URLs (2a899c7), Bulbul WAV fixture (5bb0720), JSON control-char
+escaping (8d57007), EML character-boundary subject encoding (a796a4f), CLI export stderr
+separation + CI VM hardening (a08348d), sandbox check-sandbox.sh fix (112186c). All 17 were
+VM-refused (never tested): they use MemFs, Shared state or host effects the VM engine correctly
+refuses. They were never run on native CI either, because macOS/Linux CI installed Blood 0.0.20
+while package.lock pins v0.0.28 — fixed in 6c9dcb1. The prior handoff's claim that they "passed on
+the VM" was wrong: they were refused, not passed. Native Linux (WSL Ubuntu + Blood 0.0.28 +
+Clang 19): 179 picked / 179 executed / 179 passed / 0 failed; `blood check` 0 errors;
+`tools/check-sandbox.sh` all green; `blood build` OK. Web 62/62 + tsc clean + build OK. Windows VM
+45/45. The provider boundary is compile-enforced: every Live provider layer needs `{ Consent,
+Budget }`; charge points are sarvam `json_post`, docai `upload_request`/`plain_get`, saaras
+`send_recording`. Export is a local read gated on an approved SaveDraft. Next: the owner decisions
 in `feature-parity.md` (GUI export, OS keychain,
 signed release); draft PR follows this checkpoint.
 

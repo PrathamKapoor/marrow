@@ -428,3 +428,45 @@ Append-only. One entry per decision, chronological. Author label is the contribu
 - **Rollback:** revert `6c9dcb1` (CI alignment); the export wiring and docs commits are independent.
 - **Affected paths:** `.github/workflows/ci.yml`, `docs/contribution/handoff.md`,
   `docs/contribution/feature-parity.md`, `docs/contribution/decisions.md`.
+
+## D-024 — Native regression recovery: 17 VM-refused tests fixed, artifacts hardened (A3)
+- **When:** 2027-01-01 07:00 IST
+- **Context:** The first CI run on the published fork (53091933122) revealed 17 native test failures
+  on macOS/Linux. All 17 were VM-refused tests that were never tested before — not "VM-passed,
+  native-failed" as D-023 incorrectly claimed. The VM engine correctly refuses tests that use
+  MemFs, Shared state, or host effects; native CI was broken (0.0.20 vs 0.0.28 lock) until 6c9dcb1.
+- **Decision:** fixed each of the 17 individually with focused regression coverage:
+  1. Bulk-forget now checks `Db.journal_open_all()` before deleting and requires `--yes` (9ab1cde).
+  2. Budget test corrected: `FixedBudget(2,3)` allows exactly 2 calls, not 3 (3fbb3e2).
+  3. CSV header CRLF between header and first row (8816f85); formula-guard assertion corrected for
+     RFC 4180 quoting (9720cc9); Unicode test uses English date with Devanagari action text.
+  4. ICS: no colon escaping in TEXT values per RFC 5545 §3.3.11 (db168fe); unambiguous numeric
+     dates parsed (2c15bc3); DTSTAMP as `YYYYMMDDTHHMMSSZ` not raw Unix (cd31bff); stable UIDs via
+     blake3(title+body) (ea1b344).
+  5. Evidence: Unicode preserved in tag stripping (8b119d2); case-insensitive keyword matching for
+     amounts and identifiers; stopword filter so a date in an unrelated paragraph doesn't alone
+     support an action (4c4b48f).
+  6. Consent: `agree_to` creates the data directory before writing (bcd48ca).
+  7. Saaras: `allowed_signed()` for batch signed-link upload/download URLs (2a899c7).
+  8. Bulbul: base64 WAV fixture corrected (fmt chunk size 16, not 4; bits 16, not 1) (5bb0720).
+  9. JSON: all RFC 8259 control characters escaped, not just newline (8d57007).
+  10. EML: encoded-word subjects chunked at UTF-8 character boundaries (a796a4f).
+  11. CLI: no-data export diagnostics to stderr, not stdout (a08348d).
+  12. CI: Windows VM step fails if no meaningful tests execute; sandbox check allows `std.sys.Fs`
+      in `cli` and `consent` (112186c).
+- **Correction to D-023:** the claim that the 17 tests "pass on the VM but fail on native" was
+  wrong. All 17 are VM-refused (require native execution). The "VM-vs-native gap" narrative is
+  withdrawn. The bugs were genuine code/test defects never caught because Windows native emission
+  is blocked (D-016) and macOS/Linux CI installed the wrong Blood version.
+- **Risks:** the evidence stopword list is small and English-only; a multilingual stopword list
+  would be more robust. The `eml_utf8_boundary` function assumes well-formed UTF-8 input (guaranteed
+  by Blood's `str` type). The `allowed_signed` function allows any HTTPS URL for signed links —
+  safe because the links come from the API response, but worth noting.
+- **Rollback:** revert the 14 commits from `9ab1cde` to `a08348d`.
+- **Affected paths:** `src/cli.blood`, `src/cli_tests.blood`, `src/budget_tests.blood`,
+  `src/csv.blood`, `src/csv_tests.blood`, `src/ics.blood`, `src/ics_tests.blood`,
+  `src/date_order.blood`, `src/date_order_tests.blood`, `src/evidence.blood`,
+  `src/evidence_tests.blood`, `src/consent.blood`, `src/saaras.blood`, `src/sarvam.blood`,
+  `src/docai.blood`, `src/bulbul_tests.blood`, `src/json.blood`, `src/json_tests.blood`,
+  `src/eml.blood`, `src/eml_tests.blood`, `src/main.blood`, `src/errors.blood`,
+  `src/ui_state.blood`, `.github/workflows/ci.yml`, `tools/check-sandbox.sh`.

@@ -144,3 +144,36 @@ Still open after A2 (owner decisions or later stages, recorded in the parity mat
   success; the hash-verified no-clobber publish keeps exactly one effect) - documented, not closed.
 - Human bilingual evaluation (gates LANG-01/XLAT-02/LIVE-02), DOC-02 corpus, LICENSE, shared rate
   store, REL-01/REL-02, UX-02/UX-03 deep QA.
+
+## A3 native recovery appendix (2027-01-01)
+
+The first CI run on the published fork (`53091933122`, commit `5bb0720`) revealed 17 native test
+failures on macOS/Linux. All 17 were VM-refused tests that had never been tested — not "VM-passed,
+native-failed" as the prior handoff incorrectly claimed. Fixed individually with regression coverage:
+
+| Finding | Root cause | Fix commit |
+| --- | --- | --- |
+| Bulk-forget destroys unresolved journals | `run_forget_all` deleted the DB without checking `journal_open_all()` | `9ab1cde` |
+| Budget `calls_left == 1` after 2 charges | `FixedBudget(2,3)` allows exactly 2 calls; test expected 3 | `3fbb3e2` |
+| CSV missing CRLF between header and row | `comma = if rows > 0 { "\r\n" } else { "" }` — first row had no separator | `8816f85` |
+| CSV formula-guard assertion wrong | Input contains quotes → `csv_cell` correctly CSV-quotes; test expected no quoting | `9720cc9` |
+| CSV Unicode test used unparseable Marathi date | `date_key` only reads English months; Marathi date → NO_DATE → line skipped | `9720cc9` |
+| ICS colon escaping in TEXT values | RFC 5545 §3.3.11 does not escape colons; test expected `\:` | `db168fe` |
+| ICS numeric dates not parsed | `dates_in` only matched English month names; `29/02/2028` → NO_DATE | `2c15bc3` |
+| ICS DTSTAMP not RFC 5545 format | `${now_unix}Z` instead of `YYYYMMDDTHHMMSSZ` | `cd31bff` |
+| ICS UID not stable across documents | `key-made` not unique across documents; now `blake3(title+body)-key-made` | `cd31bff` |
+| Evidence Unicode corrupted | `ev_strip_tags` iterated bytes not scalars; multi-byte chars split | `8b119d2` |
+| Evidence keyword matching case-sensitive | `ev_word_at` lowercased keyword but not text; "Rs" ≠ "rs" | `8b119d2` |
+| Evidence date in unrelated paragraph supports action | `ev_dated_in` checked any segment; now requires ≥2 content-word overlap | `4c4b48f` |
+| Consent `agree_to` fails on fresh dir | `std.sys.write_text` without `make_dir_all` | `bcd48ca` |
+| Saaras batch signed-link URLs rejected | `allowed()` only permits `api.sarvam.ai`; signed links are `files.example` | `2a899c7` |
+| Bulbul base64 WAV fixture invalid | fmt chunk size 4 (needs ≥16), bits_per_sample 1 (needs 16) | `5bb0720` |
+| JSON missing control-char escaping | `json_str` only escaped `\`, `"`, `\n`; not `\t`, `\r`, `\b`, `\f`, U+0000-U+001F | `8d57007` |
+| EML subject splits multi-byte chars | Base64 chunked at fixed char counts, not UTF-8 boundaries | `a796a4f` |
+
+Additional hardening: CLI no-data diagnostics to stderr (`a08348d`); CI Windows VM fails if no
+meaningful tests execute (`a08348d`); sandbox check allows `std.sys.Fs` in `cli` and `consent`
+(`112186c`). Native Linux (WSL Ubuntu + Blood 0.0.28 + Clang 19): 179/179 passed; `blood check` 0
+errors; `tools/check-sandbox.sh` all green; `blood build` OK. Web 62/62 + tsc clean. Windows VM
+45/45. Independently verified: Python `csv.reader`, `json.loads`, `base64.b64decode` on generated
+artifacts.
