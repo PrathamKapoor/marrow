@@ -10,6 +10,27 @@ import { save, saveDraft } from "./Rail";
 import { StepLine } from "./StepLine";
 import { shown, writer, type Artifact, type Item, type Marrow } from "./useMarrow";
 
+/** Copies the draft text to the clipboard. Uses the Clipboard API when available, and falls
+    back to a hidden textarea + execCommand for browsers without it. Returns whether it
+    succeeded. */
+async function copyDraft(title: string, body: string): Promise<boolean> {
+  const text = [title.trim(), ...proseLines(body).map((l) => l.text)].join("\n");
+  if (navigator.clipboard?.writeText) {
+    try { await navigator.clipboard.writeText(text); return true; } catch { /* fall through */ }
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch { return false; }
+}
+
 /** One item: what was done to it, the document, and the one place it is decided. */
 export function Pane({ item, marrow }: { item: Item; marrow: Marrow }) {
   const { status, artifact, steps, note } = item;
@@ -92,14 +113,15 @@ function Document({ artifact, dim }: { artifact: Artifact; dim: boolean }) {
 }
 
 /** What the source document holds for this draft, stated honestly: every action is matched
-    against the extracted paragraphs, unsupported actions are called out in amber, and the full
-    extract stays readable. Nothing invents page numbers or confidence scores. */
+    against the extracted paragraphs, relevant actions with unverified claims are called out in
+    amber, and the full extract stays readable. Nothing invents page numbers or confidence
+    scores. */
 function SourceReview({ item, artifact }: { item: Item; artifact: Artifact }) {
   const [open, setOpen] = useState(false);
   const original = artifact.versions[artifact.first]!;
   const made = evidenceFor(original.body, item.extract);
   const segments = sourceSegments(item.extract);
-  const unverified = made.filter((m) => m.status === "unverified").length;
+  const unverified = made.filter((m) => m.status === "unverified" || !m.factsVerified).length;
   return (
     <div className="px-8 pb-4 max-sm:px-4">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="t-press text-small text-muted underline underline-offset-2 hover:text-bone">
@@ -236,6 +258,7 @@ function Exports({ item }: { item: Item }) {
             <button type="button" onClick={() => save(exportName(draft.title, "csv"), csvFor(draft.body), "text/csv")} className="t-press rounded-control px-3 py-2 text-left text-small text-bone hover:bg-control-hover">Table .csv</button>
           )}
           <button type="button" onClick={() => save(exportName(draft.title, "json"), jsonFor(draft.title, draft.body, provenance), "application/json")} className="t-press rounded-control px-3 py-2 text-left text-small text-bone hover:bg-control-hover">Data .json</button>
+          <button type="button" onClick={() => void copyDraft(draft.title, draft.body)} className="t-press rounded-control px-3 py-2 text-left text-small text-bone hover:bg-control-hover">Copy text</button>
           <a href={mailtoFor(draft.title, draft.body)} className="t-press rounded-control px-3 py-2 text-left text-small text-bone hover:bg-control-hover">Email draft</a>
         </div>
       )}
