@@ -57,15 +57,6 @@ a restartable handoff.
   budgets, guards, input validation, provider contracts, coverage data, log redaction and
   CI.
 
-**Verification.** Web: 67/67 offline tests (no network, no secrets), `tsc --noEmit` clean,
-production build clean on Node 24. Native: `blood check` clean on Windows and Linux;
-`blood test` 253/253 on Linux (WSL Ubuntu, Blood 0.0.28, clang-19); `tools/check-sandbox.sh`
-all green; `blood build` OK; `tools/verify-exports.sh` parses all 5 formats with semantic
-assertions (RFC 5545 ICS structure, exact CSV values, decoded EML subject/body, JSON provenance
-binding, Markdown structure); `tools/package-linux.sh` builds, extracts and tests CLI journeys.
-CI run 53161203742 on `59fab55` (verified baseline): all four jobs green. No live provider call
-was made at any point; everything is offline or mock.
-
 **What the review-corrections pass fixed:**
 - Provenance is now computed against the shown translation, not the original draft body, so an
   original-language match cannot read as proof of translation accuracy. Legacy approvals without
@@ -102,9 +93,9 @@ production build clean on Node 24. Native: `blood check` clean on Windows and Li
 `blood test` 256/256 on Linux (WSL Ubuntu, Blood 0.0.28, clang-19); `tools/check-sandbox.sh`
 all green; `blood build` OK. Export verification: JSON/CSV/EML by independent Python stdlib
 parsers; ICS/MD by custom structural assertions. Package verification: `git archive` source,
-extraction test with real export and review. CI run 53161203742 on `59fab55` (verified
-baseline): all four jobs green. No live provider call was made at any point; everything is
-offline or mock.
+extraction test with real export and review. CI run 53176778429 on `73a151f` (final SHA):
+all four jobs green — Web, macOS, Ubuntu, Windows all executed and passed. No live provider
+call was made at any point; everything is offline or mock.
 
 **How to reproduce key local-only journeys from a fresh clone:**
 
