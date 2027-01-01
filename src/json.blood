@@ -60,25 +60,34 @@ pub struct Provenance {
     pub amounts_verified: u64,
     pub references: u64,
     pub references_verified: u64,
+    /// Whether the approval's journal binding exists. A legacy approval made before the journal
+    /// was introduced has no binding to check, so the export cannot claim the snapshot was
+    /// hash-verified — it says so rather than implying equivalence.
+    pub journal_verified: bool,
 }
 
 /// The provenance block, as JSON. Absent facts are stated as absent (`null`), never as an empty
 /// string a reader could mistake for a value.
 priv fn provenance_json(made: Provenance) -> str {
     let has_source = if made.has_source { "true" } else { "false" }
-    "{\"schema\":${EXPORT_SCHEMA},\"model\":${optional_json(made.drafted_by)},\"shown_language\":${optional_json(made.shown_language)},\"source\":{\"present\":$has_source,\"segments\":${made.source_segments}},\"checks\":{\"actions\":${made.actions},\"supported\":${made.supported},\"amounts\":${made.amounts},\"amounts_verified\":${made.amounts_verified},\"references\":${made.references},\"references_verified\":${made.references_verified}}}"
+    let journal = if made.journal_verified { "true" } else { "false" }
+    "{\"schema\":${EXPORT_SCHEMA},\"model\":${optional_json(made.drafted_by)},\"shown_language\":${optional_json(made.shown_language)},\"source\":{\"present\":$has_source,\"segments\":${made.source_segments}},\"checks\":{\"actions\":${made.actions},\"supported\":${made.supported},\"amounts\":${made.amounts},\"amounts_verified\":${made.amounts_verified},\"references\":${made.references},\"references_verified\":${made.references_verified}},\"journal_verified\":$journal}"
 }
 
-/// The provenance facts for one draft, computed from its own extract so the file and the on-screen
-/// review cannot drift apart.
-pub fn provenance_of(item: Item) -> Provenance {
+/// The provenance facts for one draft, computed from the exact content being exported — the shown
+/// title and body, which is the translation when one was chosen, not `draft_body`. Computing the
+/// counts against the original while exporting the translation would make an original-language word
+/// overlap read as proof of the translation's accuracy, which it is not. `journal_verified` is
+/// `false` when no journal entry exists (a legacy approval), so the export cannot claim the
+/// snapshot was hash-verified without the binding that does it.
+pub fn provenance_of(item: Item, title: str, body: str, journal_verified: bool) -> Provenance {
     let extract = match item.doc_extract {
         .Some(text) => text.clone()
         .None => "".clone()
     }
     let present = !extract.trim().is_empty()
     let segments = source_segments(extract)
-    let found = evidence_for(item.draft_body, extract)
+    let found = evidence_for(body, extract)
     let actions = found.len()
     let supported: u64 = 0
     let amounts: u64 = 0
@@ -111,6 +120,7 @@ pub fn provenance_of(item: Item) -> Provenance {
         amounts_verified,
         references,
         references_verified,
+        journal_verified,
     }
 }
 

@@ -189,10 +189,13 @@ test "export_text routes each format to its serializer with the shown words" {
         assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Eml, 0)? == eml_for("Circular", "1. 3 May 2027: Pay maintenance", 0)
         assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Ics, 0)? == ics_for("Circular", "1. 3 May 2027: Pay maintenance", 0)
         assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Csv, 0)? == csv_for("1. 3 May 2027: Pay maintenance")
-        // JSON carries provenance, and a real export always has the facts to fill it.
+        // JSON carries provenance, and a real export always has the facts to fill it. The
+        // journal_verified flag is false here because the test store has no journal binding —
+        // a real approval's would be true, but the routing test's draft_item is not journal-bound.
         let json = export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Json, 0)?
-        assert json == json_for("Circular", "1. 3 May 2027: Pay maintenance", .Some(provenance_of(draft_item(2, title, body, .Approved, .SaveDraft))))
+        assert json == json_for("Circular", "1. 3 May 2027: Pay maintenance", .Some(provenance_of(draft_item(2, title, body, .Approved, .SaveDraft), "Circular", "1. 3 May 2027: Pay maintenance", false)))
         assert json.contains("\"provenance\":{")
+        assert json.contains("\"journal_verified\":false")
         assert export_text(draft_item(2, title, body, .Approved, .SaveDraft), .Md, 0)? == md_for("Circular", "1. 3 May 2027: Pay maintenance")
     }
 }

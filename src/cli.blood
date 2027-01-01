@@ -433,6 +433,13 @@ priv fn bound_to_approval(item: Item) -> bool needs { Db } fails { AppError } {
     std.enc.hex_32(std.hash.blake3(std.bytes.of_str(draft_text(item)))) == entry.content_hash
 }
 
+/// Whether a journal binding exists for this item's approval. A legacy approval made before the
+/// journal was introduced has none, so the export's provenance cannot claim the snapshot was
+/// hash-verified — it says `journal_verified: false` rather than implying equivalence.
+pub fn has_journal_binding(item: Item) -> bool needs { Db } fails { AppError } {
+    Db.journal_draft(item.id)? is .Some(_)
+}
+
 /// The approved draft as the chosen format's text. `export_words` gates and picks the shown words;
 /// this only dispatches to the serializer, so the routing is one line per format. Mirrors
 /// web/src/lib/exports.ts.
@@ -442,7 +449,7 @@ pub fn export_text(item: Item, format: ExportFormat, now_unix: u64) -> str needs
         .Eml => eml_for(title, body, now_unix)
         .Ics => ics_for(title, body, now_unix)
         .Csv => csv_for(body)
-        .Json => json_for(title, body, .Some(provenance_of(item)))
+        .Json => json_for(title, body, .Some(provenance_of(item, title, body, has_journal_binding(item)?)))
         .Md => md_for(title, body)
     }
 }
