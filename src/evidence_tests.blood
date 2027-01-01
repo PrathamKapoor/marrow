@@ -64,6 +64,13 @@ test "an ambiguous date never claims support through a guess" {
     assert !made[0].supported
 }
 
+test "a date in an unrelated paragraph does not alone support an action" {
+    let src = "The annual meeting on 5 March 2027 was postponed to April.\n\nRepainting is not discussed."
+    let made = evidence_for("1. 5 March 2027: Repaint the building", src)
+    assert !made[0].supported
+    assert made[0].segments.is_empty()
+}
+
 test "tags and table rows break and clean the segments the way the reader sees them" {
     let extract = "<tr><td>Water</td><td>Rs. 900</td></tr>\n<tr><td>Lift</td></tr>\nAfter that, plain text."
     let made = source_segments(extract)
