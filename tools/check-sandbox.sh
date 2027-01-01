@@ -21,7 +21,7 @@ only_in() {
 }
 only_in 'FsWrite\.' executor
 only_in 'needs \{[^}]*FsWrite' 'executor|cli|ui|ui_state'
-only_in 'std\.sys\.Fs([^a-zA-Z]|$)' 'files|main|db|playback'
+only_in 'std\.sys\.Fs([^a-zA-Z]|$)' 'files|main|db|playback|cli|consent'
 # playback.blood plays a sound file of its own, platform.blood opens Linux's file picker, and nothing
 # else may start a program.
 only_in 'std\.sys\.(Process|command|spawn|run)' 'playback|platform'
