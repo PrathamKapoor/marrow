@@ -16,3 +16,13 @@ test "a guessed date stays an action without a date, and notes ride along" {
     assert made.contains("\"notes\":[\"A plain note from the office\"]")
     assert !made.contains("\"date\":\"2027-02-01\"")
 }
+
+test "control characters are escaped per RFC 8259" {
+    let made = json_for("T", "1. 15 January 2027: a\u{0009}b\u{000D}c\u{0008}d\u{000C}e")
+    assert made.contains("\\t")
+    assert made.contains("\\r")
+    assert made.contains("\\b")
+    assert made.contains("\\f")
+    assert !made.contains("\u{0009}")
+    assert !made.contains("\u{000D}")
+}
