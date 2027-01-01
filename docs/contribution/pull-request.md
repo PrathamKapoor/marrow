@@ -71,16 +71,20 @@ was made at any point; everything is offline or mock.
   original-language match cannot read as proof of translation accuracy. Legacy approvals without
   a journal binding report `journal_verified: false`.
 - Evidence separates passage relevance (word overlap) from fact verification (amounts, dates,
-  identifiers verbatim). A relevant action with a wrong amount is no longer marked "the source
-  covers this". The CLI review exposes source excerpts, not just paragraph numbers.
+  identifiers verbatim). A relevant action with a wrong amount, a wrong date or a wrong
+  reference is no longer marked verified. The CLI review exposes source excerpts, not just
+  paragraph numbers. `dates_verified` checks each certain date in the draft against the source.
 - `marrow version` separates configuration, build support and verified runtime. A present key
   does not imply consent, connectivity or validity. The Linux desktop stub is stated as
   "no-op stub only" rather than "available".
-- Independent export verification uses semantic assertions (RFC 5545 structure, exact decoded
-  content), not marker checks.
-- Linux packaging includes `blood pkg fetch`, architecture-specific naming, explicit package
-  membership, and an extraction test that runs `marrow version`, `marrow list` and
-  `marrow export`.
+- Export verification distinguishes independent parser verification (JSON by `json`, CSV by
+  `csv`, EML by `email` — Python stdlib libraries that reject malformed input) from custom
+  structural assertions (ICS RFC 5545 unfolding and property checks, Markdown heading/list
+  structure). The distinction is stated in the script, not hidden.
+- Linux packaging uses `git archive` for tracked-only source (untracked files cannot enter),
+  `blood pkg fetch` for dependencies, and an extraction test that seeds a synthetic store,
+  approves an item, exports JSON (parsed by Python's `json`) and runs a source review.
+  Export failures are fatal, not ignored.
 - Web: clipboard copy button added; source review accessibility improved.
 
 **Not done on purpose (each with its reason in `docs/contribution/decisions.md` and
@@ -92,6 +96,15 @@ GUI review/export/settings/audio (D-016-blocked); accessibility verification (ne
 runtime); localization (strictly last, after the feature gate); LICENSE; signed release;
 shared rate store; bilingual study. `git log --oneline upstream/main..HEAD` shows every
 commit separately; nothing is squashed.
+
+**Verification.** Web: 71/71 offline tests (no network, no secrets), `tsc --noEmit` clean,
+production build clean on Node 24. Native: `blood check` clean on Windows and Linux;
+`blood test` 256/256 on Linux (WSL Ubuntu, Blood 0.0.28, clang-19); `tools/check-sandbox.sh`
+all green; `blood build` OK. Export verification: JSON/CSV/EML by independent Python stdlib
+parsers; ICS/MD by custom structural assertions. Package verification: `git archive` source,
+extraction test with real export and review. CI run 53161203742 on `59fab55` (verified
+baseline): all four jobs green. No live provider call was made at any point; everything is
+offline or mock.
 
 **How to reproduce key local-only journeys from a fresh clone:**
 

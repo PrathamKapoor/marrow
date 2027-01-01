@@ -1,10 +1,21 @@
 #!/bin/sh
-# Independent parser verification of Marrow's export artifacts.
+# Verification of Marrow's export artifacts.
 #
 # Builds Marrow from source, seeds a synthetic store, approves one item, and exports it
-# in every format through the actual CLI. Each artifact is then parsed by Python's
-# stdlib — a maintained parser independent of the encoder — and the decoded content is
-# asserted semantically, not merely checked for markers.
+# in every format through the actual CLI. Each artifact is then checked:
+#
+#   JSON  — parsed by Python's stdlib `json` (an independent parser)
+#   CSV   — parsed by Python's stdlib `csv` (an independent parser)
+#   EML   — parsed by Python's stdlib `email` (an independent parser)
+#   ICS   — custom structural assertions: RFC 5545 line unfolding, property
+#           parsing, DTSTART/UID/DTSTAMP presence, folding ≤75 octets.
+#           Not an independent iCalendar library — a structural check.
+#   MD    — custom structural assertions: heading presence, list-item content.
+#           Not an independent Markdown parser — a structural check.
+#
+# The distinction matters: JSON, CSV and EML are decoded by maintained parser
+# libraries that would reject malformed input. ICS and MD are checked by custom
+# code that asserts structure, not by a parser that would reject bad input.
 #
 # No real document, key or network is used. Run from the repo root after installing Blood:
 #   BLOOD_CC=clang-19 sh tools/verify-exports.sh

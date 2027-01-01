@@ -1,15 +1,16 @@
 # Marrow contribution — handoff
 
-Updated: 2027-01-01 17:00 IST · Review-corrections pass at HEAD (pending push), on
-`contrib/marrow-trust-and-actions`. This pass corrected five substantive issues: provenance
-bound to the shown translation (not the original draft body), evidence terminology separating
-passage relevance from fact verification, native capability reporting separating configuration
-from verified runtime, independent export verification with semantic assertions, and Linux
-packaging with dependency preparation and extraction testing. Native Linux (WSL Ubuntu +
-Blood 0.0.28 + Clang 19): 253 picked / 253 executed / 253 passed / 0 failed; `blood check` 0
+Updated: 2027-01-01 18:00 IST · Final closure pass at HEAD (pending push), on
+`contrib/marrow-trust-and-actions`. This pass corrected three issues: `facts_verified`
+now includes dates (a mismatched date prevents a verified verdict), Linux packaging uses
+`git archive` for tracked-only source and verifies a real export from the extracted
+package, and documentation distinguishes independent parser verification (JSON/CSV/EML
+by Python stdlib) from custom structural assertions (ICS/MD). Native Linux (WSL Ubuntu +
+Blood 0.0.28 + Clang 19): 256 picked / 256 executed / 256 passed / 0 failed; `blood check` 0
 errors on Windows and Linux; `tools/check-sandbox.sh` all green; `blood build` OK;
-`tools/verify-exports.sh` all 5 formats parsed by Python stdlib with semantic assertions;
-`tools/package-linux.sh` builds, packages, extracts and tests CLI journeys. Web 67/67 + tsc
+`tools/verify-exports.sh` — JSON/CSV/EML by independent stdlib parsers, ICS/MD by custom
+structural assertions; `tools/package-linux.sh` — `git archive` source, `blood pkg fetch`,
+extraction test seeds store, approves, exports JSON (parsed) and reviews. Web 71/71 + tsc
 clean + build OK. Windows VM: `blood check` + VM tests pass (host has no Clang/SDK for native).
 CI on `59fab55` (verified baseline): all four jobs green. The provider boundary is
 compile-enforced: every Live provider layer needs `{ Consent, Budget }`. Export is a local
@@ -55,13 +56,14 @@ is not begun and must wait until Windows and Linux feature gates are satisfied.
    PowerShell 7. Config names: `SARVAM_API_KEY`, `MARROW_HOME`, `MARROW_PULSE_DIR`,
    `MARROW_TOKEN_FACTORY_MODEL`, `BLOOD_CC`, `MARROW_ALLOWED_ORIGINS`, `VERCEL_URL`,
    `MARROW_SHARED_LIMIT`. No secrets in the repo or the log.
-9. **Test evidence at the final commits.** web/: 67/67 offline tests pass, `npx tsc --noEmit`
-   clean, `npm run build` OK. Native: `blood check` clean on Windows; `blood test` 253/253 on
+9. **Test evidence at the final commits.** web/: 71/71 offline tests pass, `npx tsc --noEmit`
+   clean, `npm run build` OK. Native: `blood check` clean on Windows; `blood test` 256/256 on
    Linux (WSL Ubuntu, Blood 0.0.28, clang-19); `tools/check-sandbox.sh` all green; `blood build`
-   OK; `tools/verify-exports.sh` parses all 5 export formats with semantic assertions;
-   `tools/package-linux.sh` builds, extracts and tests CLI journeys. CI run 53161203742 on
-   `59fab55` (verified baseline): all four jobs green. npm audit at baseline: 0 known
-   vulnerabilities (report date 2026-12-30; not proof of security).
+   OK; `tools/verify-exports.sh` — JSON/CSV/EML parsed by Python stdlib (independent parsers),
+   ICS/MD checked by custom structural assertions; `tools/package-linux.sh` — `git archive`
+   tracked-only source, extraction test seeds store, approves, exports JSON (parsed) and reviews.
+   CI run 53161203742 on `59fab55` (verified baseline): all four jobs green. npm audit at
+   baseline: 0 known vulnerabilities (report date 2026-12-30; not proof of security).
 10. **Known blockers/limitations.** (a) No macOS host — process-kill recovery is proven by
     deterministic crash-window simulations, not by kill -9; the failpoint harness remains owner/CI
     work. (b) No `gh` CLI. (c) LICENSE absent — nothing licensing-related was done. (d) No live

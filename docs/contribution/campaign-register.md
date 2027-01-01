@@ -47,7 +47,10 @@ Windows evidence.
 | RC-3 | Version: separate config/build/runtime; key != ready; Linux desktop stub stated honestly | DONE | NATIVE-LINUX 253/253 | `205c28c` |
 | RC-4 | Export verification: semantic ICS/MD/EML/CSV/JSON assertions, not marker checks | DONE | ARTIFACT-PARSE | `d122dcd` |
 | RC-5 | Packaging: pkg fetch, arch naming, explicit membership, extraction test, CLI journeys | DONE | built + extracted + tested on Linux | `1a62dc3` |
-| RC-6 | Web: clipboard copy button; source review accessibility | DONE | web 67/67; tsc; build | `574a0cb` |
+| RC-6 | Web: clipboard copy button; source review accessibility | DONE | web 71/71; tsc; build | `574a0cb` |
+| FC-1 | facts_verified includes dates_verified; mismatched dates prevent verification | DONE | NATIVE-LINUX 256/256; web 71/71 | `20cf968` |
+| FC-2 | Package: git archive tracked-only source, real export from extracted package | DONE | built + extracted + export parsed on Linux | `5481b81` |
+| FC-3 | Docs: distinguish independent parsers from custom structural assertions | DONE | — | (this commit) |
 | W01 | Bulk forgetting refuses unreadable recovery state; one transaction | DONE | NATIVE-LINUX 212/212 (was `292d3b8`) | `292d3b8` |
 | W02 | Approval binds the snapshot its export reproduces | DONE | NATIVE-LINUX (was `3d1a7d7`) | `3d1a7d7` |
 | W03 | Date certainty explicit; no guessed civil date in any export | DONE | NATIVE-LINUX (was `c54c5b9`) | `c54c5b9` |
@@ -91,7 +94,6 @@ a resource this environment cannot provide:
 |---|---|---|
 | 53161203742 | `59fab55` | all four jobs green (verified baseline) |
 | 53151275330 | `9002c1f` | all four jobs green |
-| 53149227543 | `8b7b08c` | web, ubuntu, Windows passed; macOS cancelled (runner not provisioned) |
 
 A macOS job that reports `cancelled` with zero steps is a provisioning timeout, not a code
 failure, and is not counted as a macOS result either way.
