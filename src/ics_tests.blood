@@ -37,3 +37,27 @@ test "the year-end event spans into the new year" {
     assert made.contains("DTSTART;VALUE=DATE:20271231")
     assert made.contains("DTEND;VALUE=DATE:20280101")
 }
+
+test "the DTSTAMP is a valid RFC 5545 UTC date-time, not a raw Unix stamp" {
+    // 1_800_000_000 = 2027-01-15T08:00:00Z
+    let made = ics_for("T", "1. 15 January 2027: Pay", 1_800_000_000)
+    assert made.contains("DTSTAMP:20270115T080000Z")
+}
+
+priv fn uid_line(text: str) -> str {
+    for line in text.split("\r\n") {
+        if line.starts_with("UID:") { return line.clone() }
+    }
+    ""
+}
+
+test "event identifiers are stable across exports and unique across documents" {
+    let body = "1. 15 January 2027: Pay\n2. 31 January 2027: Form B"
+    let a = ics_for("Circular", body, 0)
+    let b = ics_for("Circular", body, 1_800_000_000)
+    // Stable: same title and body produce the same UIDs regardless of the export moment.
+    assert uid_line(a) == uid_line(b)
+    // Unique across documents: a different title produces a different UID prefix.
+    let c = ics_for("Notice", body, 0)
+    assert uid_line(a) != uid_line(c)
+}
