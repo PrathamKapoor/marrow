@@ -28,7 +28,8 @@ test "a leap day spans into March" {
 
 test "a comma and a semicolon in the action are escaped" {
     let made = ics_for("Esc", "1. 3 May 2027: say \"hello\", twice; seriously", 0)
-    assert made.contains("SUMMARY:3 May 2027\\: say \"hello\"\\, twice\\; seriously")
+    // RFC 5545 §3.3.11: TEXT values escape backslash, semicolon, comma and newlines — not colons.
+    assert made.contains("SUMMARY:3 May 2027: say \"hello\"\\, twice\\; seriously")
 }
 
 test "the year-end event spans into the new year" {
