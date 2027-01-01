@@ -1,9 +1,8 @@
-# Builds and tests Marrow on macOS and Linux with the pinned Blood 0.0.20.
+# Builds and tests Marrow on macOS, Linux and Windows with the pinned Blood 0.0.28.
 #
-# There is no Windows job. Blood 0.0.20 published archives for macOS arm64, Linux x86-64 and Linux arm64
-# only. Windows support is experimental, and the compiler has to be built from source in several stages
-# (docs/windows-bootstrap.md in the Blood repo). Add windows-latest here once the pinned version has a
-# Windows archive.
+# Blood 0.0.28 published archives for macOS arm64, Linux x86-64, Linux arm64 and Windows x86-64.
+# The package.lock pins its dependencies to v0.0.28 tags, so every job installs the same compiler
+# vintage — an earlier 0.0.20 install could not materialize the 0.0.28 lock's provenance receipts.
 name: CI
 on:
   push:
@@ -33,12 +32,12 @@ jobs:
           echo "BLOOD_CC=clang-19" >> "$GITHUB_ENV"
 
       # The installer checks the archive against the release's SHA-256 list before unpacking it.
-      - name: Install Blood 0.0.20
+      - name: Install Blood 0.0.28
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.20/tools/install/install.sh -o "$RUNNER_TEMP/install-blood.sh"
-          sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.20
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.sh -o "$RUNNER_TEMP/install-blood.sh"
+          sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.28
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       # The provenance receipts in package.lock must be materialized before any check can run.
@@ -116,8 +115,14 @@ jobs:
       - name: VM-engine tests
         shell: pwsh
         run: |
+          # `blood test --engine vm` exits non-zero while any test is refused (host-effect tests are
+          # refused by design on Windows, D-016), so stderr and the exit code must not fail the
+          # step; the summary line below is the real verdict.
+          $ErrorActionPreference = 'Continue'
           $vm = blood test --engine vm 2>&1 | Tee-Object -Variable vmLines
           $vmLines | ForEach-Object { $_ }
           $match = ($vm | Select-String "executed=(\d+) passed=(\d+) failed=(\d+)").Matches | Select-Object -Last 1
+          if ($null -eq $match) { throw "could not find the VM test summary line" }
           if ($match.Groups[3].Value -ne "0") { throw "$($match.Groups[3].Value) test(s) failed" }
           Write-Host "No failures. Refusals are expected while native emission is blocked upstream (D-016); the full suite runs in the Ubuntu and macOS jobs."
+          exit 0
