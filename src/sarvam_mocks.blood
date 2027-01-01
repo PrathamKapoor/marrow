@@ -117,3 +117,43 @@ pub layer PlayerPrints: Player needs { std.sys.Stdio } {
         true
     }
 }
+
+/// A budget that counts what was charged, so a test can compare charges against the requests the
+/// stub actually received. Each call is recorded, not just the total, so a double charge for one
+/// request shows up.
+pub layer TallyBudget: Budget, BudgetReadout, BudgetTally {
+    let state: std.sync.Shared<std.sync.Mutex<BudgetState>> = budget_state_new(RUN_CALLS, RUN_UNITS)
+    let charged: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex(0u64)
+
+    fn charge(units: u64) fails { AppError } {
+        let outcome = std.sync.Shared.with_mutex<BudgetState, Result<(), AppError>>(state) { mut st =>
+            if st.units_left < units {
+                .Err(AppError.BudgetSpent { detail: "this run spent its allowance of work; nothing was sent" })
+            } else if st.calls_left == 0 {
+                .Err(AppError.BudgetSpent { detail: "this run spent its allowance of calls; nothing was sent" })
+            } else {
+                st.calls_left -= 1
+                st.units_left -= units
+                .Ok(())
+            }
+        }
+        outcome?
+        let _ = std.sync.Shared.with_mutex<u64, u64>(charged) { n => { n += 1; n.clone() } }
+    }
+
+    fn calls_left() -> u64 { std.sync.Shared.with_mutex<BudgetState, u64>(state) { st => st.calls_left } }
+    fn units_left() -> u64 { std.sync.Shared.with_mutex<BudgetState, u64>(state) { st => st.units_left } }
+    fn charged_calls() -> u64 { std.sync.Shared.with_mutex<u64, u64>(charged) { n => n.clone() } }
+}
+
+/// What `TallyBudget` exposes past the production contract, for the test only.
+pub shareable service BudgetTally {
+    fn charged_calls() -> u64
+}
+
+/// An allowance with nothing left, so the fail-closed path can be tested without spending.
+pub layer ExhaustedBudget: Budget {
+    fn charge(_units: u64) fails { AppError } {
+        fail AppError.BudgetSpent { detail: "this run spent its allowance of calls; nothing was sent" }
+    }
+}
