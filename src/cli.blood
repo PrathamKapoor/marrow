@@ -3,6 +3,11 @@ namespace marrow
 
 pub const USAGE: str = "usage: marrow [ui] | capture [--file <path>] \"<prompt>\" | speak <id> [--lang <code>] | pulse --dir <path> | list | approve <id> | skip <id> | undo <id> | forget <id> | forget all [--yes] | agree | revoke | export <id> eml|ics|csv|json|md"
 
+/// The export command produced no artifact because the approved draft has nothing for that format
+/// (an empty calendar or table). Distinct from `1`, which means the item could not be exported at
+/// all or reading it failed. See `run_export`.
+pub const EXIT_NOTHING_EXPORTABLE: u8 = 3
+
 /// The five formats an approved draft can be serialized as. Closed so a new serializer is added
 /// here once, and the parser, the dispatcher and the serializer switch all stay in step.
 @derive(Copy, std.Eq, std.Show)
@@ -346,16 +351,24 @@ priv fn format_name(format: ExportFormat) -> str {
 /// exported; a calendar or table with no dated actions prints an honest note instead of empty
 /// output. Nothing is written or sent, and no provider is reached: export is a local read, so it
 /// needs no consent and charges no budget.
+///
+/// Status contract, so a pipeline can tell the cases apart:
+/// - `0`: the artifact was written to stdout, and stdout holds nothing else.
+/// - `3` (`EXIT_NOTHING_EXPORTABLE`): the item is exportable but this format has no content — an
+///   empty calendar or table. A note goes to stderr, and stdout stays empty so a redirect never
+///   produces an empty file that looks valid.
+/// - `1`: the item is not exportable at all (pending, skipped, undone, a file move, or words that
+///   no longer match the approval), or reading/serializing failed.
+/// Every diagnostic goes to stderr, so stdout carries the artifact and nothing else.
 pub fn run_export(id: i64, format: ExportFormat) -> u8 needs { Db, std.sys.Stdio, std.sys.Clock } {
     try {
         let item = Db.get_item(id)?
         let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
         let text = export_text(item, format, now)?
         if text.is_empty() {
-            report("#$id has no dated actions to export as ${format_name(format)}.\n")
-        } else {
-            say(text)?
+            return report_exit("#$id has no dated actions to export as ${format_name(format)}.\n", EXIT_NOTHING_EXPORTABLE)
         }
+        say(text)?
         0
     } catch { e => report(std.text.show(e)) }
 }
@@ -365,8 +378,14 @@ priv fn say(text: str) needs { std.sys.Stdio } fails { AppError } {
 }
 
 priv fn report(problem: str) -> u8 needs { std.sys.Stdio } {
+    report_exit(problem, 1)
+}
+
+/// A diagnostic on stderr with the given exit status, so a caller can distinguish "the command
+/// failed" from "there was nothing to produce" without parsing English.
+priv fn report_exit(problem: str, status: u8) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("marrow: $problem")
-    1
+    status
 }
 
 /// The effect comes before the title, because the model writes the title and could fake an effect in it.

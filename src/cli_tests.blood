@@ -211,3 +211,43 @@ test "export refuses words that no longer match the snapshot the approval bound"
         assert refused.err() == .Some(AppError.Stale { id })
     }
 }
+
+test "export puts the artifact on stdout and nothing else, and says so in its status" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture, DbLive("/data/marrow.db") } {
+        std.sys.Fs.make_dir_all("/data")?
+        let id = Db.insert_item(NewItem { source: .Capture, raw_input: "x", doc_extract: .None, source_path: .None, draft_title: "Circular", draft_body: "1. 15 January 2027: Pay", action: .SaveDraft })?
+        let dst = FileOp { op_type: "save_draft", src_path: "", dst_path: "/data/drafts/1-circular.md" }
+        let bound = draft_text(Db.get_item(id)?)
+        let _ = Db.begin_approval(id, dst, .Approved, 0, std.enc.hex_32(std.hash.blake3(std.bytes.of_str(bound))), bound.len().to_i64())?
+        assert run_export(id, .Csv) == 0
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        // stdout carries the artifact only: a redirect produces exactly the file, nothing else.
+        assert out.starts_with("date,what,date_note\r\n2027-01-15,")
+        assert std.sys.Stdio.Capture.stderr_text()?.is_empty()
+    }
+}
+
+test "an item with nothing to export is a distinct status with empty stdout" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture, DbLive("/data/marrow.db") } {
+        std.sys.Fs.make_dir_all("/data")?
+        let id = Db.insert_item(NewItem { source: .Capture, raw_input: "x", doc_extract: .None, source_path: .None, draft_title: "Letter", draft_body: "Dear Secretary, thank you.", action: .SaveDraft })?
+        let dst = FileOp { op_type: "save_draft", src_path: "", dst_path: "/data/drafts/1-letter.md" }
+        let bound = draft_text(Db.get_item(id)?)
+        let _ = Db.begin_approval(id, dst, .Approved, 0, std.enc.hex_32(std.hash.blake3(std.bytes.of_str(bound))), bound.len().to_i64())?
+        assert run_export(id, .Ics) == EXIT_NOTHING_EXPORTABLE
+        // A redirect must not produce an empty file that looks like a valid calendar.
+        assert std.sys.Stdio.Capture.stdout_text()?.is_empty()
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("no dated actions")
+    }
+}
+
+test "an item that cannot be exported at all fails with its own status" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture, DbLive("/data/marrow.db") } {
+        std.sys.Fs.make_dir_all("/data")?
+        let id = Db.insert_item(NewItem { source: .Capture, raw_input: "x", doc_extract: .None, source_path: .None, draft_title: "Note", draft_body: "Body", action: .SaveDraft })?
+        // Still pending, so there is no approval to export.
+        assert run_export(id, .Md) == 1
+        assert std.sys.Stdio.Capture.stdout_text()?.is_empty()
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("NotExportable")
+    }
+}
