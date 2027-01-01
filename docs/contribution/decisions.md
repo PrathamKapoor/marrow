@@ -523,3 +523,35 @@ Append-only. One entry per decision, chronological. Author label is the contribu
   `src/platform_tests.blood`, `web/src/lib/evidence.ts`, `web/src/lib/evidence.test.ts`,
   `web/src/components/Pane.tsx`, `examples/trust-corpus.txt`, `tools/verify-exports.sh`,
   `docs/contribution/*`.
+
+## D-026 — Review-corrections pass: provenance binding, evidence terminology, capability reporting, export verification, packaging (2027-01-01)
+- **When:** 2027-01-01 16:00–17:30 IST
+- **Context:** An independent review of the continuous completion campaign identified five
+  substantive correctness issues and several documentation gaps.
+- **Decision and work:**
+  (1) **Provenance binding** (`76296b0`): `provenance_of` now takes the shown title and body
+  as parameters, so the export's provenance is computed against the exact content the reader
+  receives — the translation when one was chosen, not `draft_body`. A `journal_verified` field
+  distinguishes legacy approvals (no journal binding) from hash-verified ones.
+  (2) **Evidence terminology** (`0a42553`): `supported: bool` split into `relevant: bool`
+  (passage relevance from word overlap) and `facts_verified: bool` (every amount, identifier
+  and date appears verbatim). The CLI review exposes source excerpts. Contradiction fixtures
+  cover changed currency, entity, amount, date, identifier and contradictory statements.
+  (3) **Capability reporting** (`205c28c`): `marrow version` separates configuration, build
+  support and verified runtime. A present key says "present (not verified, consent not
+  checked)" not "ready". The Linux desktop stub is stated as "no-op stub only" not "available".
+  (4) **Export verification** (`d122dcd`): `tools/verify-exports.sh` now parses ICS as RFC 5545
+  (unfolding, DTSTART/UID/DTSTAMP, folding ≤75 octets), Markdown structurally, EML with exact
+  decoded subject/body, CSV with exact header and field counts, JSON with provenance binding —
+  not marker checks.
+  (5) **Packaging** (`1a62dc3`): `tools/package-linux.sh` adds `blood pkg fetch`, arch-specific
+  naming, explicit package membership, `set -u` safety, and an extraction test running
+  `marrow version`, `marrow list` and `marrow export`.
+  (6) **Web** (`574a0cb`): clipboard copy button and source review accessibility.
+- **Test evidence:** Native 253/253 on Linux; web 67/67; tsc clean; build OK; export
+  verification all 5 formats; package extraction test passed; CI 53161203742 all four jobs green.
+- **Rollback:** revert the six commits individually.
+- **Affected paths:** `src/json.blood`, `src/json_tests.blood`, `src/cli.blood`,
+  `src/cli_tests.blood`, `src/evidence.blood`, `src/evidence_tests.blood`,
+  `web/src/lib/evidence.ts`, `web/src/lib/evidence.test.ts`, `web/src/components/Pane.tsx`,
+  `tools/verify-exports.sh`, `tools/package-linux.sh`, `docs/contribution/*`.

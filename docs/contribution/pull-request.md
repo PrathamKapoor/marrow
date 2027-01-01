@@ -59,10 +59,29 @@ a restartable handoff.
 
 **Verification.** Web: 67/67 offline tests (no network, no secrets), `tsc --noEmit` clean,
 production build clean on Node 24. Native: `blood check` clean on Windows and Linux;
-`blood test` 240/240 on Linux (WSL Ubuntu, Blood 0.0.28, clang-19); `tools/check-sandbox.sh`
-all green; `blood build` OK; `tools/verify-exports.sh` parses all 5 formats with Python stdlib.
-CI run 53151275330 on `9002c1f`: all four jobs (web, ubuntu, macOS, Windows) passed. No live
-provider call was made at any point; everything is offline or mock.
+`blood test` 253/253 on Linux (WSL Ubuntu, Blood 0.0.28, clang-19); `tools/check-sandbox.sh`
+all green; `blood build` OK; `tools/verify-exports.sh` parses all 5 formats with semantic
+assertions (RFC 5545 ICS structure, exact CSV values, decoded EML subject/body, JSON provenance
+binding, Markdown structure); `tools/package-linux.sh` builds, extracts and tests CLI journeys.
+CI run 53161203742 on `59fab55` (verified baseline): all four jobs green. No live provider call
+was made at any point; everything is offline or mock.
+
+**What the review-corrections pass fixed:**
+- Provenance is now computed against the shown translation, not the original draft body, so an
+  original-language match cannot read as proof of translation accuracy. Legacy approvals without
+  a journal binding report `journal_verified: false`.
+- Evidence separates passage relevance (word overlap) from fact verification (amounts, dates,
+  identifiers verbatim). A relevant action with a wrong amount is no longer marked "the source
+  covers this". The CLI review exposes source excerpts, not just paragraph numbers.
+- `marrow version` separates configuration, build support and verified runtime. A present key
+  does not imply consent, connectivity or validity. The Linux desktop stub is stated as
+  "no-op stub only" rather than "available".
+- Independent export verification uses semantic assertions (RFC 5545 structure, exact decoded
+  content), not marker checks.
+- Linux packaging includes `blood pkg fetch`, architecture-specific naming, explicit package
+  membership, and an extraction test that runs `marrow version`, `marrow list` and
+  `marrow export`.
+- Web: clipboard copy button added; source review accessibility improved.
 
 **Not done on purpose (each with its reason in `docs/contribution/decisions.md` and
 `feature-parity.md`):** platform TLS transport and handle-based sandbox primitives (owner

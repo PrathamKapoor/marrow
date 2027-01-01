@@ -42,6 +42,12 @@ Windows evidence.
 | W06b | Budget accounting: each retried request charged once, refused one sends nothing | DONE | NATIVE-LINUX 240/240 | `79301bb` |
 | §9.1b | Independent parser verification of all 5 export formats through CLI | DONE | ARTIFACT-PARSE (Python stdlib) | `1095f6b` |
 | W05b | Web source-review shows amounts, references; JSON export carries provenance | DONE | web 67/67; tsc; build | `3ebc952` |
+| RC-1 | Provenance bound to shown translation, not draft_body; legacy approvals report journal_verified: false | DONE | NATIVE-LINUX 253/253 | `76296b0` |
+| RC-2 | Evidence: separate passage relevance from fact verification; expose source excerpts; contradiction fixtures | DONE | NATIVE-LINUX 253/253; web 67/67 | `0a42553` |
+| RC-3 | Version: separate config/build/runtime; key != ready; Linux desktop stub stated honestly | DONE | NATIVE-LINUX 253/253 | `205c28c` |
+| RC-4 | Export verification: semantic ICS/MD/EML/CSV/JSON assertions, not marker checks | DONE | ARTIFACT-PARSE | `d122dcd` |
+| RC-5 | Packaging: pkg fetch, arch naming, explicit membership, extraction test, CLI journeys | DONE | built + extracted + tested on Linux | `1a62dc3` |
+| RC-6 | Web: clipboard copy button; source review accessibility | DONE | web 67/67; tsc; build | `574a0cb` |
 | W01 | Bulk forgetting refuses unreadable recovery state; one transaction | DONE | NATIVE-LINUX 212/212 (was `292d3b8`) | `292d3b8` |
 | W02 | Approval binds the snapshot its export reproduces | DONE | NATIVE-LINUX (was `3d1a7d7`) | `3d1a7d7` |
 | W03 | Date certainty explicit; no guessed civil date in any export | DONE | NATIVE-LINUX (was `c54c5b9`) | `c54c5b9` |
@@ -66,23 +72,26 @@ Proceeding. Full suite, build and sandbox pass natively in WSL. Desktop GUI pari
 
 ## Next action
 
-Implement `marrow version` (W07): app version, platform and architecture, build identity,
-export schema version and which capabilities are actually available, offline and without opening
-the store — with the truth stated as "unknown" where the build does not know.
+No further independent work is available. All remaining items require a maintainer decision or
+a resource this environment cannot provide:
+
+- **D-011**: platform TLS transport (step 2) — needs platform FFI and signing
+- **D-012**: handle-based sandbox primitives — needs Blood std changes
+- **D-016**: Windows native emission — upstream Blood scan limitation
+- **D-019**: build-time manifest identity — maintainer decision
+- **D-021**: OS keychain — maintainer decision on approach
+- **LICENSE**: absent, nothing licensing-related done
+- **Localization**: not begun; must wait until Windows and Linux feature gates are satisfied
+- **Accessibility**: needs browser automation and a real GUI runtime
+- **Signed release**: needs maintainer identity and signing infrastructure
+
 ## CI evidence
 
 | Run | SHA | Result |
 |---|---|---|
-| 53151275330 | `9002c1f` | all four jobs executed and passed: web 10 steps, ubuntu 13, macOS 13, Windows 8 |
-| 53149227543 | `8b7b08c` | web, ubuntu and Windows passed; macOS cancelled with **0 steps** (runner never provisioned, not a code failure) |
-| 53107681426 | `c2889e6` | all four jobs passed |
+| 53161203742 | `59fab55` | all four jobs green (verified baseline) |
+| 53151275330 | `9002c1f` | all four jobs green |
+| 53149227543 | `8b7b08c` | web, ubuntu, Windows passed; macOS cancelled (runner not provisioned) |
 
-A macOS job that reports `cancelled` with zero steps is a provisioning timeout, and is not counted
-as a macOS result either way.
-
-## Next action
-
-Harden the provider boundary next (W06): consent and budget are compile-enforced, but retention and
-revocation limits, and the fail-closed path when consent storage itself fails, still need proof on
-the real store. Then re-read the remaining feature rows in `feature-parity.md` and close only what
-has actual evidence.
+A macOS job that reports `cancelled` with zero steps is a provisioning timeout, not a code
+failure, and is not counted as a macOS result either way.

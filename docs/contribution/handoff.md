@@ -1,20 +1,21 @@
 # Marrow contribution — handoff
 
-Updated: 2027-01-01 15:30 IST · Continuous completion campaign at HEAD `3ebc952`, on
-`contrib/marrow-trust-and-actions`, published to the fork. This campaign added `marrow review`
-(CLI source review showing amounts, references and dates), `marrow version` (platform, arch,
-capabilities), provenance in the JSON export, a shared trust corpus of 12 invented documents,
-consent disclosure, transport allowlist tests, budget accounting tests, independent parser
-verification of all 5 export formats, and web source-review parity. Native Linux (WSL Ubuntu +
-Blood 0.0.28 + Clang 19): 240 picked / 240 executed / 240 passed / 0 failed; `blood check` 0
-errors; `tools/check-sandbox.sh` all green; `blood build` OK; `tools/verify-exports.sh` all 5
-formats parsed by Python stdlib. Web 67/67 + tsc clean + build OK. Windows VM: check + VM tests
-pass (host has no Clang/SDK for native). CI on `9002c1f`: all four jobs passed. The provider
-boundary is compile-enforced: every Live provider layer needs `{ Consent, Budget }`; charge
-points are sarvam `json_post`, docai `upload_request`/`plain_get`, saaras `send_recording`.
-Export is a local read gated on an approved SaveDraft. Next: the owner decisions in
-`feature-parity.md` (GUI export, OS keychain, signed release, build manifest); draft PR follows
-operator authorization.
+Updated: 2027-01-01 17:00 IST · Review-corrections pass at HEAD (pending push), on
+`contrib/marrow-trust-and-actions`. This pass corrected five substantive issues: provenance
+bound to the shown translation (not the original draft body), evidence terminology separating
+passage relevance from fact verification, native capability reporting separating configuration
+from verified runtime, independent export verification with semantic assertions, and Linux
+packaging with dependency preparation and extraction testing. Native Linux (WSL Ubuntu +
+Blood 0.0.28 + Clang 19): 253 picked / 253 executed / 253 passed / 0 failed; `blood check` 0
+errors on Windows and Linux; `tools/check-sandbox.sh` all green; `blood build` OK;
+`tools/verify-exports.sh` all 5 formats parsed by Python stdlib with semantic assertions;
+`tools/package-linux.sh` builds, packages, extracts and tests CLI journeys. Web 67/67 + tsc
+clean + build OK. Windows VM: `blood check` + VM tests pass (host has no Clang/SDK for native).
+CI on `59fab55` (verified baseline): all four jobs green. The provider boundary is
+compile-enforced: every Live provider layer needs `{ Consent, Budget }`. Export is a local
+read gated on an approved SaveDraft. Next: the owner decisions in `feature-parity.md` (platform
+TLS, handle-based sandbox, OS keychain, signed release, build manifest, LICENSE); localization
+is not begun and must wait until Windows and Linux feature gates are satisfied.
 
 1. **Mission + current milestone.** Independent contributor campaign to strengthen Marrow's trust,
    evidence and approved-export story without changing its identity (Blood 0.0.20 native + Next.js
@@ -55,10 +56,11 @@ operator authorization.
    `MARROW_TOKEN_FACTORY_MODEL`, `BLOOD_CC`, `MARROW_ALLOWED_ORIGINS`, `VERCEL_URL`,
    `MARROW_SHARED_LIMIT`. No secrets in the repo or the log.
 9. **Test evidence at the final commits.** web/: 67/67 offline tests pass, `npx tsc --noEmit`
-   clean, `npm run build` OK (`3ebc952`). Native: `blood check` clean on Windows; `blood test`
-   240/240 on Linux (WSL Ubuntu, Blood 0.0.28, clang-19); `tools/check-sandbox.sh` all green;
-   `blood build` OK; `tools/verify-exports.sh` parses all 5 export formats with Python stdlib.
-   CI run 53151275330 on `9002c1f`: all four jobs passed. npm audit at baseline: 0 known
+   clean, `npm run build` OK. Native: `blood check` clean on Windows; `blood test` 253/253 on
+   Linux (WSL Ubuntu, Blood 0.0.28, clang-19); `tools/check-sandbox.sh` all green; `blood build`
+   OK; `tools/verify-exports.sh` parses all 5 export formats with semantic assertions;
+   `tools/package-linux.sh` builds, extracts and tests CLI journeys. CI run 53161203742 on
+   `59fab55` (verified baseline): all four jobs green. npm audit at baseline: 0 known
    vulnerabilities (report date 2026-12-30; not proof of security).
 10. **Known blockers/limitations.** (a) No macOS host — process-kill recovery is proven by
     deterministic crash-window simulations, not by kill -9; the failpoint harness remains owner/CI
