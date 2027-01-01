@@ -95,7 +95,7 @@ priv fn transcribe_long(key: str, data: [u8], mime: str) -> str needs { http.Cli
     let asked = std.json.encode(JobFiles { job_id: job_id.clone(), files: [output.clone()] })
     let finished = send_for_text(json_post(key, "$BATCH_URL/download-files", asked)?)?
     let ready = std.json.decode<DownloadLinks>(finished) catch { e => fail bad_reply(e) }
-    decode_transcript(send_for_text(plain_get(signed_link(ready.download_urls, output)?)?)?)?
+    decode_transcript(send_for_text(plain_get_signed(signed_link(ready.download_urls, output)?)?)?)?
 }
 
 /// A link that carries its own permission, so the key is never sent to it.
@@ -107,7 +107,7 @@ priv fn signed_link(links: Map<str, SignedLink>, name: str) -> str fails { AppEr
 /// The job reads the file by this type. With another one, MP3 and M4A come back as an empty transcript.
 priv fn send_recording(url: str, data: [u8], mime: str) needs { http.Client, Budget } fails { AppError } {
     charge_bytes()?
-    let req = http.ClientRequest.put(allowed(url)?)
+    let req = http.ClientRequest.put(allowed_signed(url)?)
         .with_bytes_body(std.slice.to_vec(data))
         .with_timeout(http.ClientTimeout { headers_ms: UPLOAD_TIMEOUT_MS, total_ms: UPLOAD_TIMEOUT_MS })
         .with_header("Content-Type", mime) catch { _ => fail AppError.Transport { detail: "invalid header" } }

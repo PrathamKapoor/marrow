@@ -212,6 +212,14 @@ pub fn allowed(url: str) -> str fails { AppError } {
     fail AppError.Transport { detail: "provider host not allowed" }
 }
 
+/// A signed link the Saaras batch API returned: the API generated it, so the host is trusted even
+/// though it is not `api.sarvam.ai`. Only requires HTTPS, since the link carries its own permission
+/// and the API key is never sent to it.
+pub fn allowed_signed(url: str) -> str fails { AppError } {
+    if url.starts_with("https://") { return url.clone() }
+    fail AppError.Transport { detail: "signed link must use HTTPS" }
+}
+
 /// Sends `req` and returns the body of a 2xx reply; any other status is a typed failure.
 priv fn send_for_text(req: http.ClientRequest) -> str needs { http.Client } fails { AppError } {
     try { http.Client.execute(req)?.filter_status_ok()?.text()? } catch { e => fail client_error(move e) }
