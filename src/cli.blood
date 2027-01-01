@@ -340,7 +340,7 @@ pub fn run_export(id: i64, format: ExportFormat) -> u8 needs { Db, std.sys.Stdio
         let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
         let text = export_text(item, format, now)?
         if text.is_empty() {
-            say("#$id has no dated actions to export as ${format_name(format)}.\n")?
+            report("#$id has no dated actions to export as ${format_name(format)}.\n")
         } else {
             say(text)?
         }

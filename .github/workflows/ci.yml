@@ -123,6 +123,7 @@ jobs:
           $vmLines | ForEach-Object { $_ }
           $match = ($vm | Select-String "executed=(\d+) passed=(\d+) failed=(\d+)").Matches | Select-Object -Last 1
           if ($null -eq $match) { throw "could not find the VM test summary line" }
+          if ($match.Groups[1].Value -eq "0") { throw "no meaningful tests executed on the VM" }
           if ($match.Groups[3].Value -ne "0") { throw "$($match.Groups[3].Value) test(s) failed" }
           Write-Host "No failures. Refusals are expected while native emission is blocked upstream (D-016); the full suite runs in the Ubuntu and macOS jobs."
           exit 0
