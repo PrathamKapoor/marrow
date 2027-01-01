@@ -164,7 +164,46 @@ priv fn dates_in(text: str) -> Vec<u64> {
         if day == 0 { day = number_at(words, i + 1, 31) }
         if year > 0 && day > 0 { dates.push(year * 10_000 + month * 100 + day) }
     }
+    // Unambiguous numeric dates: "29/02/2028" (DD/MM when day > 12), "12/31/2027" (MM/DD when day > 12).
+    // "01/02/2027" (both ≤ 12) is ambiguous and never inferred, so a guess never becomes a date.
+    for i in 0..words.len() {
+        let key = numeric_date_at(words, i)
+        if key != NO_DATE { dates.push(key) }
+    }
     dates
+}
+
+/// The last day of `month` in `year`, leap years included.
+priv fn days_in_month(month: u64, year: u64) -> u64 {
+    if month == 2 {
+        if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 { 29 } else { 28 }
+    } else if month == 4 || month == 6 || month == 9 || month == 11 {
+        30
+    } else {
+        31
+    }
+}
+
+/// Three consecutive numeric words at `i`, `i+1`, `i+2` as an unambiguous yyyymmdd date, or
+/// `NO_DATE`. The third must be a year (≥ 1900). If the first is > 12, it's DD/MM/YYYY; if the
+/// second is > 12, it's MM/DD/YYYY. If both ≤ 12, the date is ambiguous and refused.
+priv fn numeric_date_at(words: [str], i: u64) -> u64 {
+    if i + 2 >= words.len() { return NO_DATE }
+    let a = number_at(words, i, 31)
+    let b = number_at(words, i + 1, 31)
+    let year = number_at(words, i + 2, 2199)
+    if year < 1900 || a == 0 || b == 0 { return NO_DATE }
+    if a > 12 && b >= 1 && b <= 12 {
+        let (day, month) = (a, b)
+        if day > days_in_month(month, year) { return NO_DATE }
+        year * 10_000 + month * 100 + day
+    } else if b > 12 && a >= 1 && a <= 12 {
+        let (month, day) = (a, b)
+        if day > days_in_month(month, year) { return NO_DATE }
+        year * 10_000 + month * 100 + day
+    } else {
+        NO_DATE
+    }
 }
 
 /// The day before a month name, or the first of two in "22 and 23 January".

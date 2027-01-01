@@ -14,6 +14,22 @@ test "dates are read as days, not as text, in the forms a document uses" {
     for undated in ["Rs. 2,000 in cash", "You may pay 20 now", "Monday", "", "दिनांक", "10 January"] { assert date_key(undated) == NO_DATE }
 }
 
+test "unambiguous numeric dates are read, ambiguous ones are not" {
+    // DD/MM/YYYY when day > 12: 29/02/2028 is February 29 (leap year).
+    assert date_key("29/02/2028: One clear day") == 20280229
+    assert date_key("31/12/2027: Year end") == 20271231
+    assert date_key("15/01/2027: Pay") == 20270115
+    // MM/DD/YYYY when the second number > 12: 12/31/2027 is December 31.
+    assert date_key("12/31/2027: Year end") == 20271231
+    // Ambiguous: 01/02/2027 could be Jan 2 or Feb 1 — never inferred.
+    assert date_key("01/02/2027: Ambiguous") == NO_DATE
+    assert date_key("05/06/2027: Ambiguous") == NO_DATE
+    // Impossible dates are rejected: February 30 doesn't exist.
+    assert date_key("30/02/2027: Impossible") == NO_DATE
+    // A two-digit year is not a year.
+    assert date_key("29/02/29: Short year") == NO_DATE
+}
+
 test "a dated list is sorted, numbers stay in order and undated items go last" {
     let messy = "From the notice.\n\n1. 28 February 2027: b\n2. Label the bag\n3. 31 January 2027: a\n   - bring a pen\n4. 1 February 2027 to 12 March 2027: lift\n\n## Also note\n- 10 March 2027: y\n- 9 March 2027: x"
     assert sort_dated_lists(messy) == "From the notice.\n\n1. 31 January 2027: a\n   - bring a pen\n2. 1 February 2027 to 12 March 2027: lift\n3. 28 February 2027: b\n4. Label the bag\n\n## Also note\n- 9 March 2027: x\n- 10 March 2027: y"
